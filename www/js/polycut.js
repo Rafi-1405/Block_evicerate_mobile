@@ -1,0 +1,387 @@
+/* Block Eviscerate Mobile — 2D Polygon Math & Concave Line Slicing Engine
+ * Pure math module (no Three.js dependency) so slicing works on convex and
+ * concave polyomino polygons at arbitrary 360-degree camera angles.
+ */
+(function (global) {
+  'use strict';
+  const BEM = (global.BEM = global.BEM || {});
+
+  const CONFIG = {
+    EPS: 1e-6,
+    MIN_POLY_AREA: 0.035,
+    MIN_DICE_STEP: 0.24,
+    MAX_DICE_CHUNKS: 28
+  };
+
+  function signedArea(poly) {
+    let a = 0;
+    const n = poly.length;
+    for (let i = 0; i < n; i++) {
+      const p = poly[i], q = poly[(i + 1) % n];
+      a += p[0] * q[1] - q[0] * p[1];
+    }
+    return a * 0.5;
+  }
+
+  function ensureCCW(poly) {
+    return signedArea(poly) < 0 ? poly.slice().reverse() : poly.slice();
+  }
+
+  function cleanPoly(poly) {
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i];
+      const prev = out[out.length - 1];
+      if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 1e-4) {
+        out.push([p[0], p[1]]);
+      }
+    }
+    while (out.length > 2 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) <= 1e-4) {
+      out.pop();
+    }
+    // Remove collinear vertices
+    const simp = [];
+    const n = out.length;
+    for (let i = 0; i < n; i++) {
+      const a = out[(i + n - 1) % n], b = out[i], c = out[(i + 1) % n];
+      const cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      if (Math.abs(cross) > 1e-5) simp.push(b);
+    }
+    return simp.length >= 3 ? simp : out;
+  }
+
+  function polygonCentroid(poly) {
+    let cx = 0, cy = 0, a = 0;
+    const n = poly.length;
+    for (let i = 0; i < n; i++) {
+      const p = poly[i], q = poly[(i + 1) % n];
+      const f = p[0] * q[1] - q[0] * p[1];
+      a += f;
+      cx += (p[0] + q[0]) * f;
+      cy += (p[1] + q[1]) * f;
+    }
+    if (Math.abs(a) < 1e-7) {
+      let sx = 0, sy = 0;
+      for (const p of poly) { sx += p[0]; sy += p[1]; }
+      return [sx / Math.max(1, n), sy / Math.max(1, n)];
+    }
+    return [cx / (3 * a), cy / (3 * a)];
+  }
+
+  function polygonBounds(poly) {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const [x, y] of poly) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    return { minX, maxX, minY, maxY, w: maxX - minX, h: maxY - minY };
+  }
+
+  function pointInPolygon(x, y, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0], yi = poly[i][1];
+      const xj = poly[j][0], yj = poly[j][1];
+      const hit = ((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi + 1e-12) + xi);
+      if (hit) inside = !inside;
+    }
+    return inside;
+  }
+
+  function recenterPolygon(poly) {
+    const c = polygonCentroid(poly);
+    return {
+      centroid: c,
+      poly: poly.map(([x, y]) => [x - c[0], y - c[1]])
+    };
+  }
+
+  function scalePolygon(poly, sx, sy) {
+    return poly.map(([x, y]) => [x * sx, y * sy]);
+  }
+
+  function rotatePolygon(poly, angle) {
+    const cs = Math.cos(angle), sn = Math.sin(angle);
+    return poly.map(([x, y]) => [x * cs - y * sn, x * sn + y * cs]);
+  }
+
+  /* Trace outer CCW contour of a connected polyomino cell list [[x,y],...] */
+  function polyominoToPolygon(cells, cellSize = 1.0, inset = 0.045) {
+    const keys = new Set(cells.map(c => c[0] + ',' + c[1]));
+    const edges = new Map();
+    const addEdge = (x1, y1, x2, y2) => {
+      const k = x1 + ',' + y1;
+      if (!edges.has(k)) edges.set(k, []);
+      edges.get(k).push([x2, y2]);
+    };
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const [x, y] of cells) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (!keys.has(x + ',' + (y - 1))) addEdge(x, y, x + 1, y);
+      if (!keys.has((x + 1) + ',' + y)) addEdge(x + 1, y, x + 1, y + 1);
+      if (!keys.has(x + ',' + (y + 1))) addEdge(x + 1, y + 1, x, y + 1);
+      if (!keys.has((x - 1) + ',' + y)) addEdge(x, y + 1, x, y);
+    }
+    const loops = [];
+    while (edges.size) {
+      const start = edges.keys().next().value;
+      let cur = start;
+      const pts = [];
+      let guard = 0;
+      do {
+        const xy = cur.split(',').map(Number);
+        pts.push(xy);
+        const list = edges.get(cur);
+        if (!list || !list.length) break;
+        const nxt = list.pop();
+        if (!list.length) edges.delete(cur);
+        cur = nxt[0] + ',' + nxt[1];
+      } while (cur !== start && ++guard < 4096);
+      // Simplify collinear corners
+      const simp = [];
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[(i + pts.length - 1) % pts.length];
+        const b = pts[i];
+        const c = pts[(i + 1) % pts.length];
+        if (a[0] !== c[0] && a[1] !== c[1]) simp.push(b);
+      }
+      loops.push(simp);
+    }
+    loops.sort((a, b) => Math.abs(signedArea(b)) - Math.abs(signedArea(a)));
+    const outer = loops[0] || [[0, 0], [1, 0], [1, 1], [0, 1]];
+    const w = maxX - minX + 1, h = maxY - minY + 1;
+    // Apply slight visual inset along corners and center around (0,0)
+    const cx = minX + w * 0.5, cy = minY + h * 0.5;
+    const pts = outer.map(([x, y], i) => {
+      const prev = outer[(i + outer.length - 1) % outer.length];
+      const next = outer[(i + 1) % outer.length];
+      const dx = (-Math.sign(y - prev[1]) - Math.sign(next[1] - y)) * inset;
+      const dy = (Math.sign(x - prev[0]) + Math.sign(next[0] - x)) * inset;
+      return [(x - cx + dx) * cellSize, (y - cy + dy) * cellSize];
+    });
+    return ensureCCW(cleanPoly(pts));
+  }
+
+  /* Sutherland-Hodgman single half-plane clip (kept for convex fast-path & tests) */
+  function clipHalfPlaneConvex(poly, ax, ay, dx, dy, sideSign) {
+    const out = [];
+    const n = poly.length;
+    if (n < 3) return out;
+    const evalSide = p => ((p[0] - ax) * dy - (p[1] - ay) * dx) * sideSign;
+    for (let i = 0; i < n; i++) {
+      const curr = poly[i], next = poly[(i + 1) % n];
+      const dc = evalSide(curr), dn = evalSide(next);
+      const inC = dc >= -CONFIG.EPS, inN = dn >= -CONFIG.EPS;
+      if (inC) out.push(curr);
+      if (inC !== inN) {
+        const t = dc / (dc - dn);
+        out.push([curr[0] + (next[0] - curr[0]) * t, curr[1] + (next[1] - curr[1]) * t]);
+      }
+    }
+    return cleanPoly(out);
+  }
+
+  /* Exact concave-capable 2D polygon splitter by infinite line through (ax,ay)->(bx,by).
+   * Works cleanly on L/T/U/Z polyominoes and previously cut arbitrary polygons!
+   * Returns { left: Poly[], right: Poly[], cuts: [[x,y], [x,y]][] }
+   */
+  function splitPolygonByLine(rawPoly, ax, ay, bx, by) {
+    const poly = ensureCCW(cleanPoly(rawPoly));
+    const n = poly.length;
+    if (n < 3) return { left: [], right: [], cuts: [] };
+    const lx = bx - ax, ly = by - ay;
+    const len = Math.hypot(lx, ly);
+    if (len < 1e-6) return { left: [poly], right: [], cuts: [] };
+    const ux = lx / len, uy = ly / len; // unit tangent along cut line
+    // Signed perpendicular distance from line (right-hand normal: (-uy, ux))
+    const nx = -uy, ny = ux;
+    const dist = p => (p[0] - ax) * nx + (p[1] - ay) * ny;
+    const proj = p => (p[0] - ax) * ux + (p[1] - ay) * uy;
+
+    // Slight deterministic jitter if a vertex sits dead-on the line to prevent degenerate tangency
+    const d = poly.map(p => {
+      const v = dist(p);
+      return Math.abs(v) < 1e-5 ? (v >= 0 ? 1e-5 : -1e-5) : v;
+    });
+
+    let hasPos = false, hasNeg = false;
+    for (let i = 0; i < n; i++) {
+      if (d[i] > 0) hasPos = true;
+      else hasNeg = true;
+    }
+    if (!hasPos) return { left: [], right: [poly], cuts: [] };
+    if (!hasNeg) return { left: [poly], right: [], cuts: [] };
+
+    // Build subdivided polygon vertex list with exact line intersections marked
+    const nodes = [];
+    const hits = [];
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const p0 = poly[i], p1 = poly[j];
+      const d0 = d[i], d1 = d[j];
+      nodes.push({ pt: p0, side: d0 > 0 ? 1 : -1, isHit: false });
+      if ((d0 > 0 && d1 < 0) || (d0 < 0 && d1 > 0)) {
+        const t = d0 / (d0 - d1);
+        const ix = p0[0] + (p1[0] - p0[0]) * t;
+        const iy = p0[1] + (p1[1] - p0[1]) * t;
+        const hitNode = {
+          pt: [ix, iy],
+          side: 0,
+          isHit: true,
+          proj: proj([ix, iy]),
+          dir: d0 < 0 ? 1 : -1, // 1 = crossing neg->pos, -1 = crossing pos->neg
+          idx: nodes.length
+        };
+        nodes.push(hitNode);
+        hits.push(hitNode);
+      }
+    }
+
+    if (hits.length < 2 || hits.length % 2 !== 0) {
+      // Safe fallback via half-plane clip
+      const l = clipHalfPlaneConvex(poly, ax, ay, lx, ly, -1);
+      const r = clipHalfPlaneConvex(poly, ax, ay, lx, ly, 1);
+      return {
+        left: l.length >= 3 && Math.abs(signedArea(l)) > CONFIG.MIN_POLY_AREA ? [ensureCCW(l)] : [],
+        right: r.length >= 3 && Math.abs(signedArea(r)) > CONFIG.MIN_POLY_AREA ? [ensureCCW(r)] : [],
+        cuts: []
+      };
+    }
+
+    // Sort crossings along the cut line; pairs (2k, 2k+1) form exact interior cut chords!
+    hits.sort((a, b) => a.proj - b.proj);
+    const pairOf = new Map();
+    const cutSegments = [];
+    for (let k = 0; k < hits.length; k += 2) {
+      const a = hits[k], b = hits[k + 1];
+      pairOf.set(a.idx, b.idx);
+      pairOf.set(b.idx, a.idx);
+      cutSegments.push([a.pt, b.pt]);
+    }
+
+    // Extract closed sub-polygons for one side (+1 = left/pos, -1 = right/neg)
+    function extractSide(targetSide) {
+      const visited = new Set();
+      const polys = [];
+      const total = nodes.length;
+      for (let start = 0; start < total; start++) {
+        const nd = nodes[start];
+        if (!nd.isHit || visited.has(start)) continue;
+        // Start only from a hit whose outgoing boundary edge enters targetSide
+        const nxt = nodes[(start + 1) % total];
+        if (nxt.side !== targetSide) continue;
+        const loop = [];
+        let cur = start;
+        let guard = 0;
+        while (!visited.has(cur) && guard++ < total * 2) {
+          visited.add(cur);
+          loop.push(nodes[cur].pt);
+          // Walk along boundary edges on targetSide until next hit
+          let step = (cur + 1) % total;
+          while (!nodes[step].isHit && guard++ < total * 2) {
+            loop.push(nodes[step].pt);
+            step = (step + 1) % total;
+          }
+          // Arrived at exit hit; jump across paired interior cut chord
+          loop.push(nodes[step].pt);
+          visited.add(step);
+          const mate = pairOf.get(step);
+          if (mate === undefined) break;
+          cur = mate;
+          if (cur === start) break;
+        }
+        const cleaned = cleanPoly(loop);
+        if (cleaned.length >= 3 && Math.abs(signedArea(cleaned)) >= CONFIG.MIN_POLY_AREA) {
+          polys.push(ensureCCW(cleaned));
+        }
+      }
+      return polys;
+    }
+
+    return {
+      left: extractSide(1),
+      right: extractSide(-1),
+      cuts: cutSegments
+    };
+  }
+
+  /* Dice any 2D polygon into small tumbling square chunks for Mincer / Grater */
+  function dicePolygon(poly, step = 0.34, maxChunks = CONFIG.MAX_DICE_CHUNKS) {
+    const b = polygonBounds(poly);
+    const s = Math.max(CONFIG.MIN_DICE_STEP, step);
+    const chunks = [];
+    for (let y = b.minY + s * 0.5; y < b.maxY; y += s) {
+      for (let x = b.minX + s * 0.5; x < b.maxX; x += s) {
+        if (pointInPolygon(x, y, poly)) {
+          const hs = s * 0.44;
+          chunks.push({
+            cx: x,
+            cy: y,
+            size: s * 0.88,
+            poly: [[-hs, -hs], [hs, -hs], [hs, hs], [-hs, hs]]
+          });
+        }
+      }
+    }
+    // Cap count cleanly while keeping coverage spread evenly
+    if (chunks.length > maxChunks) {
+      const stride = chunks.length / maxChunks;
+      const trimmed = [];
+      for (let i = 0; i < maxChunks; i++) trimmed.push(chunks[Math.floor(i * stride)]);
+      return trimmed;
+    }
+    if (!chunks.length) {
+      const c = polygonCentroid(poly);
+      const hs = s * 0.44;
+      chunks.push({ cx: c[0], cy: c[1], size: s * 0.88, poly: [[-hs, -hs], [hs, -hs], [hs, hs], [-hs, hs]] });
+    }
+    return chunks;
+  }
+
+  /* Merge two adjacent 2D polygons into one bolted hybrid hull (for Stapler tool) */
+  function convexHull(pts) {
+    if (pts.length <= 3) return ensureCCW(pts);
+    const sorted = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const lower = [];
+    for (const p of sorted) {
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+      lower.push(p);
+    }
+    const upper = [];
+    for (let i = sorted.length - 1; i >= 0; i--) {
+      const p = sorted[i];
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+      upper.push(p);
+    }
+    upper.pop();
+    lower.pop();
+    return ensureCCW(cleanPoly(lower.concat(upper)));
+  }
+
+  const PolyCut = {
+    CONFIG,
+    signedArea,
+    ensureCCW,
+    cleanPoly,
+    polygonCentroid,
+    polygonBounds,
+    pointInPolygon,
+    recenterPolygon,
+    scalePolygon,
+    rotatePolygon,
+    polyominoToPolygon,
+    clipHalfPlaneConvex,
+    splitPolygonByLine,
+    dicePolygon,
+    convexHull
+  };
+
+  BEM.PolyCut = PolyCut;
+  if (typeof module !== 'undefined' && module.exports) module.exports = PolyCut;
+})(typeof window !== 'undefined' ? window : globalThis);

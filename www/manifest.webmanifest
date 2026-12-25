@@ -1,0 +1,11 @@
+{
+  "name": "Block Eviscerate Mobile",
+  "short_name": "Block Eviscerate",
+  "description": "Offline-first 3D block cutting, sliding container, and crazy 10-loop kitchen sandbox.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f7ecda",
+  "theme_color": "#f7ecda",
+  "icons": []
+}

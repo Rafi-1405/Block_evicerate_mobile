@@ -1,0 +1,13 @@
+.ztw/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/www/
+*.iml
+.idea/
+.DS_Store
+Thumbs.db
+node_modules/
+*.keystore
+*.jks

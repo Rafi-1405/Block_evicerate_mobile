@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#f7ecda">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Block Eviscerate Mobile</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./css/app.css">
+</head>
+<body>
+  <div id="app">
+    <canvas id="stage-canvas" aria-label="Block Eviscerate 3D Workshop"></canvas>
+
+    <!-- Top Tactile Mobile HUD -->
+    <header class="hud-top">
+      <div class="hud-row">
+        <div class="brand-chip">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span id="board-badge">Board #1 · ∞ Cuts</span>
+        </div>
+        <div class="cam-controls">
+          <button type="button" class="pill-btn" id="btn-orbit" aria-pressed="false">🔄 Orbit</button>
+          <button type="button" class="pill-btn icon-only" id="btn-reset-cam" title="Reset Camera" aria-label="Reset Camera">🎯</button>
+          <button type="button" class="pill-btn icon-only" id="btn-menu" title="Workshop & Updates" aria-label="Workshop and Updates">☰</button>
+        </div>
+      </div>
+
+      <!-- Zero-Progression Open Board Size Selector -->
+      <div class="size-bar" id="size-bar" role="group" aria-label="Board Size">
+        <button type="button" data-size="4" class="active">4×4</button>
+        <button type="button" data-size="5">5×5</button>
+        <button type="button" data-size="6">6×6</button>
+        <button type="button" data-size="7">7×7</button>
+        <button type="button" data-size="shuffle">∞ Mix</button>
+      </div>
+    </header>
+
+    <!-- Toast Feedback -->
+    <div id="toast-banner" class="toast-banner" role="status" aria-live="polite"></div>
+
+    <!-- Bottom Thumb-Friendly Dock (Station Actions stacked cleanly above Tool Dock) -->
+    <footer class="tool-dock-wrap">
+      <div class="station-actions" id="station-actions"></div>
+      <div class="tool-dock" id="tool-dock" role="toolbar" aria-label="Tools"></div>
+    </footer>
+
+    <!-- Quick Picker Sheet: Loop 2 Mold Press -->
+    <div class="mini-sheet" id="mold-sheet">
+      <div class="sheet-card">
+        <div class="sheet-head"><strong>🧬 Cast Franken-Block to Tray</strong><button type="button" onclick="this.closest('.mini-sheet').classList.remove('open')">✕</button></div>
+        <div class="sheet-grid"></div>
+      </div>
+    </div>
+
+    <!-- Quick Picker Sheet: Loop 5 Splat & Juice Distillery -->
+    <div class="mini-sheet" id="sauce-sheet">
+      <div class="sheet-card">
+        <div class="sheet-head"><strong>🧃 Blend Physics Sauce</strong><button type="button" onclick="this.closest('.mini-sheet').classList.remove('open')">✕</button></div>
+        <div class="sheet-grid"></div>
+      </div>
+    </div>
+
+    <!-- Full Theatrical Cutscene Letterbox Overlay -->
+    <div id="cinema-overlay" class="cinema-overlay" aria-live="polite">
+      <div class="cinema-bar top">
+        <span id="cinema-title" class="cinema-title"></span>
+        <button type="button" id="btn-skip-cinema" class="cinema-skip">Skip ⏭</button>
+      </div>
+      <div class="cinema-bar bottom">
+        <p id="cinema-caption" class="cinema-caption"></p>
+      </div>
+    </div>
+
+    <!-- Workshop Loops, Settings & Manual-Only Offline GitHub Updater Modal -->
+    <div id="workshop-modal" class="modal" role="dialog" aria-modal="true" aria-label="Workshop and Updates">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <h2>Block Eviscerate Mobile</h2>
+            <span class="ver-tag">v1.0.0 · 100% Offline Core</span>
+          </div>
+          <button type="button" id="btn-close-modal" class="close-btn" aria-label="Close">✕</button>
+        </div>
+
+        <section class="modal-section">
+          <h3>Settings</h3>
+          <div class="toggle-grid">
+            <label><input type="checkbox" id="chk-sound" checked> Procedural Audio</label>
+            <label><input type="checkbox" id="chk-haptics" checked> Phone Haptics</label>
+            <label><input type="checkbox" id="chk-cinema" checked> Theatrical Cutscenes</label>
+          </div>
+        </section>
+
+        <section class="modal-section update-box">
+          <h3>In-App GitHub Updater</h3>
+          <p class="small-note">Zero network traffic during play. Tap below only when you want to check <code>Rafi-1405/Block_evicerate_mobile</code>.</p>
+          <button type="button" id="btn-check-update" class="update-btn">⬇ Check for Updates</button>
+          <div id="update-bar-wrap" class="progress-wrap" hidden>
+            <div id="update-bar-fill" class="progress-fill"></div>
+          </div>
+          <p id="update-status-msg" class="update-msg">Ready (offline play never requires internet).</p>
+        </section>
+
+        <section class="modal-section">
+          <h3>All 10 Branch Loops (Open From Minute 1)</h3>
+          <ul id="loop-status-list" class="loop-list"></ul>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- 100% Local Offline Scripts (Zero CDN!) -->
+  <script defer src="./vendor/three.min.js"></script>
+  <script defer src="./js/config.js"></script>
+  <script defer src="./js/polycut.js"></script>
+  <script defer src="./js/puzzle.js"></script>
+  <script defer src="./js/matcap.js"></script>
+  <script defer src="./js/faces.js"></script>
+  <script defer src="./js/audio.js"></script>
+  <script defer src="./js/physics3d.js"></script>
+  <script defer src="./js/engine3d.js"></script>
+  <script defer src="./js/cutscenes.js"></script>
+  <script defer src="./js/loops.js"></script>
+  <script defer src="./js/updater.js"></script>
+  <script defer src="./js/main.js"></script>
+</body>
+</html>
