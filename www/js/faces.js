@@ -1,7 +1,7 @@
-/* Block Eviscerate Mobile — Living Block Expressive Faces
- * Classic Block Puzzle Torture style: adorable glossy kawaii faces that shift
- * across 22 dark-comedy moods (eager, proud, panic, agony, rolled, bandaged,
- * seared, unscrewed empty sockets, etc.).
+/* Block Eviscerate Mobile — Living Block Faces, UV-Clipped Bisection & Trauma Decals
+ * Implements Module 7 (1:1 Anatomical Face-Bisection) & Module 8 (Bruising, Score Lines,
+ * Micro-Fissures & 4-Tier Persistent Psychosomatic Trauma).
+ * Strictly enforces Zero Red Blood / Chroma-Juice Only across every bruise, flush, tear, and bead!
  */
 (function (global) {
   'use strict';
@@ -10,6 +10,7 @@
   const CONFIG = {
     W: 256,
     H: 192,
+    TOP_CAP_SIZE: 256,
     EYE_X: 52,
     EYE_Y: 84,
     MAX_CACHE: 96
@@ -20,79 +21,124 @@
     hope:      { eyes: 'big',     brows: 'up',    mouth: 'smile',       blush: 1.0, pupil: 1.18 },
     proud:     { eyes: 'happy',   brows: 'up',    mouth: 'smile',       blush: 1.0 },
     cheer:     { eyes: 'happy',   brows: 'up',    mouth: 'grin',        blush: 1.1, sparkle: 1 },
-    anxious:   { eyes: 'open',    brows: 'worry', mouth: 'wavy',        blush: 0.4, pupil: 0.84, sweat: 1 },
-    watch:     { eyes: 'open',    brows: 'worry', mouth: 'flat',        pale: 0.25, pupil: 0.78 },
-    shock:     { eyes: 'wide',    brows: 'high',  mouth: 'o',           pupil: 0.56 },
-    scared:    { eyes: 'wide',    brows: 'worry', mouth: 'wavyOpen',    pupil: 0.62, sweat: 1 },
+    anxious:   { eyes: 'open',    brows: 'worry', mouth: 'wavy',        blush: 0.35, pupil: 0.80, sweat: 1 },
+    watch:     { eyes: 'open',    brows: 'worry', mouth: 'flat',        pale: 0.25, pupil: 0.72 },
+    shock:     { eyes: 'wide',    brows: 'high',  mouth: 'o',           pupil: 0.54 },
+    scared:    { eyes: 'wide',    brows: 'worry', mouth: 'wavyOpen',    pupil: 0.60, sweat: 1 },
     fall:      { eyes: 'squeeze', brows: 'worry', mouth: 'scream',      tears: 0.8 },
-    dizzy:     { eyes: 'spiral',  brows: 'none',  mouth: 'wavyOpen',    blush: 0.3 },
+    dizzy:     { eyes: 'spiral',  brows: 'none',  mouth: 'wavyOpen',    blush: 0.25 },
     pain:      { eyes: 'squeeze', brows: 'worry', mouth: 'grit',        tears: 1.0, flush: 0.5 },
-    strain:    { eyes: 'crush',   brows: 'agony', mouth: 'gritWide',    flush: 0.85, sweat: 1, tears: 0.7 },
-    agony:     { eyes: 'crush',   brows: 'agony', mouth: 'howl',        flush: 1.0, tears: 1.2 },
-    beg:       { eyes: 'big',     brows: 'worry', mouth: 'wavyOpen',    tears: 1.0, pupil: 1.25 },
+    strain:    { eyes: 'crush',   brows: 'agony', mouth: 'gritWide',    flush: 0.8, sweat: 1, tears: 0.7 },
+    agony:     { eyes: 'crush',   brows: 'agony', mouth: 'howl',        flush: 0.95, tears: 1.2 },
+    beg:       { eyes: 'big',     brows: 'worry', mouth: 'wavyOpen',    tears: 1.0, pupil: 1.22 },
     doomed:    { eyes: 'droop',   brows: 'worry', mouth: 'frown',       tears: 1.0, pale: 0.35 },
-    rolled:    { eyes: 'rolled',  brows: 'worry', mouth: 'gape',        pale: 0.9, tears: 1.0, sweat: 1 },
+    rolled:    { eyes: 'rolled',  brows: 'worry', mouth: 'gape',        pale: 0.85, tears: 1.0, sweat: 1 },
     dead:      { eyes: 'x',       brows: 'none',  mouth: 'slack',       pale: 0.75 },
-    seared:    { eyes: 'squeeze', brows: 'agony', mouth: 'howl',        flush: 1.0, sweat: 1 },
+    seared:    { eyes: 'squeeze', brows: 'agony', mouth: 'howl',        flush: 0.85, sweat: 1 },
     bandaged:  { eyes: 'happy',   brows: 'up',    mouth: 'smile',       blush: 1.0, bandage: 1, sparkle: 1 },
     unscrewed: { eyes: 'sockets', brows: 'worry', mouth: 'o',           pale: 0.6, sweat: 1 },
-    franken:   { eyes: 'wide',    brows: 'push',  mouth: 'stitchGrin',  blush: 0.4, stitch: 1 },
-    critic:    { eyes: 'open',    brows: 'push',  mouth: 'flat',        blush: 0.5, pupil: 0.95 }
+    franken:   { eyes: 'wide',    brows: 'push',  mouth: 'stitchGrin',  blush: 0.35, stitch: 1 },
+    critic:    { eyes: 'open',    brows: 'push',  mouth: 'flat',        blush: 0.45, pupil: 0.95 }
   };
 
   const OPEN_EYES = { open: 1, big: 1, wide: 1, droop: 1 };
   const texCache = new Map();
 
+  function getChroma(baseHex) {
+    if (BEM.WorldStore && BEM.WorldStore.deriveChromaJuice) {
+      return BEM.WorldStore.deriveChromaJuice(baseHex || '#ff9632');
+    }
+    return { base: baseHex || '#ff9632', juiceHex: '#d4741c', brightHex: '#ffcf88', fissureHex: '#fff0dd', bruiseHex: '#8a4814' };
+  }
+
+  function getBruiseRgba(baseHex, alpha) {
+    if (BEM.WorldStore && BEM.WorldStore.deriveBruiseColor) {
+      return BEM.WorldStore.deriveBruiseColor(baseHex || '#ff9632', alpha);
+    }
+    return `rgba(110,60,30,${alpha})`;
+  }
+
+  /* Core Face Renderer (used both directly for Critic/UI and inside UV-clipped TopCap!) */
   function drawFaceCanvas(ctx, moodName, opts = {}) {
     const M = MOODS[moodName] || MOODS.eager;
     const W = CONFIG.W, H = CONFIG.H;
     const blink = !!opts.blink;
-    const lx = Math.max(-1, Math.min(1, opts.lookX || 0)) * 9;
-    const ly = Math.max(-1, Math.min(1, opts.lookY || 0)) * 7;
+    const trauma = Math.max(0, Math.min(1, opts.traumaLevel || 0));
+    const squeeze = Math.max(0, Math.min(1, opts.squeezePress || 0));
+    const t = opts.time || 0;
+    const cj = getChroma(opts.baseColor || '#ff9632');
     const ink = '#281a12';
+    const unscrewed = opts.unscrewedEyes || { left: false, right: false };
+
+    // 4-Tier Psychosomatic Trauma Overrides!
+    const isDissociated = trauma >= 0.86;
+    const isTraumatized = trauma >= 0.56 && !isDissociated;
+    const isRattled = trauma >= 0.26 && !isTraumatized && !isDissociated;
+
+    // Gaze look vector (dissociated stares off with delayed thousand-yard blank gaze!)
+    const lx = isDissociated
+      ? Math.sin(t * 0.4) * 2.5
+      : Math.max(-1, Math.min(1, opts.lookX || 0)) * 10;
+    const ly = isDissociated
+      ? -2.5
+      : Math.max(-1, Math.min(1, opts.lookY || 0)) * 8;
 
     if (!opts.noClear) ctx.clearRect(0, 0, W, H);
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // Red agony flush
-    if (M.flush) {
+    // Chroma pressure-flush (strictly block's own deeper chroma — ZERO red blood!)
+    if (M.flush || squeeze > 0.25) {
+      const fAmt = Math.min(1, (M.flush || 0) * 0.45 + squeeze * 0.5);
       const g = ctx.createRadialGradient(W * 0.5, H * 0.52, 8, W * 0.5, H * 0.52, W * 0.46);
-      g.addColorStop(0, `rgba(235,36,42,${0.38 * M.flush})`);
-      g.addColorStop(1, 'rgba(235,36,42,0)');
+      g.addColorStop(0, getBruiseRgba(opts.baseColor, 0.38 * fAmt));
+      g.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, W, H);
     }
 
-    // Pale horror shock drain
-    if (M.pale) {
-      const g = ctx.createRadialGradient(W * 0.5, H * 0.48, 12, W * 0.5, H * 0.48, W * 0.46);
-      g.addColorStop(0, `rgba(218,232,222,${0.55 * M.pale})`);
-      g.addColorStop(1, 'rgba(218,232,222,0)');
+    // Pale horror drain (or glazed dissociation veil)
+    const paleAmt = Math.max(M.pale || 0, isDissociated ? 0.55 : isTraumatized ? 0.25 : 0);
+    if (paleAmt > 0.01) {
+      const g = ctx.createRadialGradient(W * 0.5, H * 0.48, 12, W * 0.5, H * 0.48, W * 0.48);
+      g.addColorStop(0, `rgba(232,238,242,${0.48 * paleAmt})`);
+      g.addColorStop(1, 'rgba(232,238,242,0)');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, W, H);
     }
 
-    // Rosy kawaii cheeks
-    if (M.blush) {
-      ctx.fillStyle = `rgba(255,88,108,${0.46 * M.blush})`;
+    // Soft cheeks (faded out on high trauma)
+    if (M.blush && !isTraumatized && !isDissociated) {
+      ctx.fillStyle = `rgba(255,148,162,${0.38 * M.blush * (1 - trauma * 0.8)})`;
       for (const s of [-1, 1]) {
         ctx.beginPath();
-        ctx.ellipse(W * 0.5 + s * 86, 128, 22, 13, 0, 0, Math.PI * 2);
+        ctx.ellipse(W * 0.5 + s * 86, 128, 20, 12, 0, 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
-    // Eyes
-    const eyeType = blink && OPEN_EYES[M.eyes] ? 'blink' : M.eyes;
-    const pupScale = M.pupil || 1.0;
+    // Eyes (supports independent left/right twitch, pinpoint rattled pupils, glazed dissociation, & bulge on squeeze!)
+    let baseEyeType = blink && OPEN_EYES[M.eyes] && !isDissociated && squeeze < 0.2 ? 'blink' : M.eyes;
+    if (squeeze > 0.35 && baseEyeType !== 'sockets') baseEyeType = 'wide';
+    else if (isDissociated && baseEyeType !== 'sockets') baseEyeType = 'droop';
+    else if (isTraumatized && baseEyeType === 'open') baseEyeType = 'wide';
+
+    let pupScale = M.pupil || 1.0;
+    if (isRattled) pupScale = Math.min(pupScale, 0.52);        // pinpoint dilated rattled pupils!
+    else if (isTraumatized) pupScale = Math.min(pupScale, 0.46);
+    else if (isDissociated) pupScale = 0.72;
+    if (squeeze > 0.3) pupScale *= (1 - squeeze * 0.35);
+
     for (const s of [-1, 1]) {
+      const sideName = s < 0 ? 'left' : 'right';
       const ex = W * 0.5 + s * CONFIG.EYE_X;
-      const ey = CONFIG.EYE_Y;
+      // Traumatized asymmetric eyelid/eye twitch!
+      const twitchY = isTraumatized && s > 0 ? Math.sin(t * 29) * 3.2 : 0;
+      const ey = CONFIG.EYE_Y + twitchY;
+      const eyeType = (M.eyes === 'sockets' || unscrewed[sideName]) ? 'sockets' : baseEyeType;
 
       if (eyeType === 'sockets') {
-        // Unscrewed bolt sockets!
         ctx.fillStyle = '#33251d';
         ctx.beginPath(); ctx.arc(ex, ey, 22, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = '#705849'; ctx.lineWidth = 4;
@@ -118,55 +164,69 @@
       } else if (eyeType === 'spiral') {
         ctx.strokeStyle = ink; ctx.lineWidth = 5;
         ctx.beginPath();
-        for (let t = 0; t < 18; t++) {
-          const a = t * 0.72, r = t * 1.45;
+        for (let k = 0; k < 18; k++) {
+          const a = k * 0.72, r = k * 1.45;
           const px = ex + Math.cos(a) * r, py = ey + Math.sin(a) * r;
-          if (t === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+          if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
         }
         ctx.stroke();
       } else {
-        // White sclera + dark pupil + kawaii highlights
-        const rx = eyeType === 'wide' ? 30 : eyeType === 'big' ? 29 : 25;
-        const ry = eyeType === 'wide' ? 33 : eyeType === 'big' ? 32 : 28;
-        ctx.fillStyle = '#ffffff';
+        // Sclera (bulges wider when squeezed; desaturated glazed tone when dissociated!)
+        const bulge = 1 + squeeze * 0.24;
+        const rx = (eyeType === 'wide' ? 30 : eyeType === 'big' ? 29 : 25) * bulge;
+        const ry = (eyeType === 'wide' ? 33 : eyeType === 'big' ? 32 : 28) * bulge;
+        ctx.fillStyle = isDissociated ? '#dde3e6' : '#ffffff';
         ctx.strokeStyle = ink; ctx.lineWidth = 4.5;
         ctx.beginPath(); ctx.ellipse(ex, ey, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
 
-        const py = eyeType === 'rolled' ? ey - 16 : ey + ly;
-        const px = eyeType === 'rolled' ? ex : ex + lx;
-        const pr = 14 * pupScale;
-        ctx.fillStyle = ink;
+        // Pupil (darts jitterily on traumatized / bisected fragments!)
+        const jitterX = isTraumatized ? Math.sin(t * 37 + s) * 2.2 : 0;
+        const jitterY = isTraumatized ? Math.cos(t * 43 - s) * 1.8 : 0;
+        const py = eyeType === 'rolled' ? ey - 16 : ey + ly + jitterY;
+        const px = eyeType === 'rolled' ? ex : ex + lx + jitterX;
+        const pr = Math.max(5.5, 14 * pupScale);
+        ctx.fillStyle = isDissociated ? '#586268' : ink;
         ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI * 2); ctx.fill();
 
-        // Dual glossy highlights
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath(); ctx.arc(px - pr * 0.36, py - pr * 0.36, Math.max(3, pr * 0.34), 0, Math.PI * 2); ctx.fill();
-        ctx.beginPath(); ctx.arc(px + pr * 0.32, py + pr * 0.28, Math.max(2, pr * 0.17), 0, Math.PI * 2); ctx.fill();
+        // Glazed flat highlight on dissociated vs bright kawaii highlights when unscathed
+        if (isDissociated) {
+          ctx.fillStyle = 'rgba(255,255,255,0.42)';
+          ctx.beginPath(); ctx.arc(px - pr * 0.25, py - pr * 0.25, Math.max(2, pr * 0.24), 0, Math.PI * 2); ctx.fill();
+        } else {
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath(); ctx.arc(px - pr * 0.36, py - pr * 0.36, Math.max(2.6, pr * 0.34), 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(px + pr * 0.32, py + pr * 0.28, Math.max(1.8, pr * 0.17), 0, Math.PI * 2); ctx.fill();
+        }
 
-        if (eyeType === 'droop') {
-          ctx.fillStyle = 'rgba(40,26,18,0.18)';
+        // Droopy / twitching eyelid on dissociated or traumatized right eye
+        if (eyeType === 'droop' || (isTraumatized && s > 0 && Math.sin(t * 17) > 0.2)) {
+          const drop = isDissociated ? 0.52 : 0.32;
+          ctx.fillStyle = isDissociated ? 'rgba(92,102,110,0.34)' : 'rgba(40,26,18,0.22)';
           ctx.beginPath();
           ctx.moveTo(ex - rx, ey - ry);
           ctx.lineTo(ex + rx, ey - ry);
-          ctx.lineTo(ex + rx, ey - 4);
-          ctx.lineTo(ex - rx, ey - 12);
+          ctx.lineTo(ex + rx, ey - ry + ry * 2 * drop);
+          ctx.lineTo(ex - rx, ey - ry + ry * 2 * (drop - 0.08));
           ctx.closePath(); ctx.fill();
         }
       }
 
       // Eyebrows
-      if (M.brows && M.brows !== 'none') {
+      const browType = isDissociated ? 'flat' : (isTraumatized || isRattled) && M.brows === 'up' ? 'worry' : M.brows;
+      if (browType && browType !== 'none') {
         ctx.strokeStyle = ink; ctx.lineWidth = 6.5;
         ctx.beginPath();
-        if (M.brows === 'up') {
+        if (browType === 'up') {
           ctx.moveTo(ex - 20, ey - 38); ctx.quadraticCurveTo(ex, ey - 48, ex + 20, ey - 38);
-        } else if (M.brows === 'high') {
+        } else if (browType === 'high') {
           ctx.moveTo(ex - 18, ey - 44); ctx.quadraticCurveTo(ex, ey - 58, ex + 18, ey - 44);
-        } else if (M.brows === 'worry' || M.brows === 'agony') {
-          const steep = M.brows === 'agony' ? 16 : 10;
+        } else if (browType === 'flat') {
+          ctx.moveTo(ex - 20, ey - 36); ctx.lineTo(ex + 20, ey - 36);
+        } else if (browType === 'worry' || browType === 'agony') {
+          const steep = browType === 'agony' ? 16 : 10;
           ctx.moveTo(ex - s * 22, ey - 42 - steep * 0.4);
           ctx.lineTo(ex + s * 22, ey - 32 + steep * 0.6);
-        } else if (M.brows === 'push') {
+        } else if (browType === 'push') {
           ctx.moveTo(ex - s * 22, ey - 30);
           ctx.lineTo(ex + s * 22, ey - 44);
         }
@@ -174,64 +234,78 @@
       }
     }
 
-    // Tears
-    if (M.tears) {
-      ctx.fillStyle = 'rgba(155,226,255,0.88)';
+    // Chroma-Juice Tears & Sweat Beads (color-matched to block hue / translucent glossy chroma!)
+    if (M.tears || isTraumatized || squeeze > 0.3) {
+      const tearAmt = Math.max(M.tears || 0, isTraumatized ? 0.85 : 0, squeeze);
+      ctx.fillStyle = cj.brightHex;
+      ctx.strokeStyle = cj.juiceHex;
+      ctx.lineWidth = 2.5;
       for (const s of [-1, 1]) {
         const tx = W * 0.5 + s * (CONFIG.EYE_X + 18);
+        const dropOff = (Math.sin(t * 4.5 + s) * 0.5 + 0.5) * 6;
         ctx.beginPath();
-        ctx.ellipse(tx, CONFIG.EYE_Y + 28, 7, 13 * Math.min(1.3, M.tears), s * 0.2, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.ellipse(tx, CONFIG.EYE_Y + 26 + dropOff, 6.5, 11.5 * Math.min(1.25, tearAmt), s * 0.2, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
       }
     }
 
-    // Sweat drop
-    if (M.sweat) {
-      ctx.fillStyle = '#bfefff';
-      ctx.strokeStyle = '#4898c4'; ctx.lineWidth = 3;
+    if (M.sweat || isRattled || isTraumatized || squeeze > 0.25) {
+      ctx.fillStyle = cj.brightHex;
+      ctx.strokeStyle = cj.juiceHex; ctx.lineWidth = 3;
+      const sy = 32 + ((t * 18) % 10);
       ctx.beginPath();
-      ctx.moveTo(W * 0.5 + 100, 34);
-      ctx.quadraticCurveTo(W * 0.5 + 114, 58, W * 0.5 + 100, 68);
-      ctx.quadraticCurveTo(W * 0.5 + 86, 58, W * 0.5 + 100, 34);
+      ctx.moveTo(W * 0.5 + 100, sy);
+      ctx.quadraticCurveTo(W * 0.5 + 113, sy + 22, W * 0.5 + 100, sy + 32);
+      ctx.quadraticCurveTo(W * 0.5 + 87, sy + 22, W * 0.5 + 100, sy);
       ctx.fill(); ctx.stroke();
     }
 
-    // Mouth
-    const mx = W * 0.5, my = 140;
-    ctx.strokeStyle = ink; ctx.fillStyle = '#8b1e29'; ctx.lineWidth = 7;
-    if (M.mouth === 'smile') {
+    // Mouth (quivering frown on traumatized, open gasp on squeeze, slack on dissociated!)
+    let mouthType = M.mouth;
+    if (squeeze > 0.35) mouthType = 'scream';
+    else if (isDissociated) mouthType = 'slack';
+    else if (isTraumatized && (mouthType === 'smile' || mouthType === 'grin')) mouthType = 'wavy';
+    else if (isRattled && mouthType === 'grin') mouthType = 'flat';
+
+    const mx = W * 0.5;
+    const quiverY = isTraumatized || opts.bisected ? Math.sin(t * 36) * 2.4 : 0;
+    const my = 140 + quiverY;
+    ctx.strokeStyle = ink;
+    ctx.fillStyle = cj.bruiseHex; // chroma-dark interior (NO blood red!)
+    ctx.lineWidth = 7;
+
+    if (mouthType === 'smile') {
       ctx.beginPath(); ctx.moveTo(mx - 24, my - 4); ctx.quadraticCurveTo(mx, my + 20, mx + 24, my - 4); ctx.stroke();
-    } else if (M.mouth === 'grin') {
+    } else if (mouthType === 'grin') {
       ctx.beginPath();
       ctx.moveTo(mx - 28, my - 6);
       ctx.quadraticCurveTo(mx, my + 32, mx + 28, my - 6);
       ctx.closePath();
-      ctx.fillStyle = '#b42c39'; ctx.fill(); ctx.stroke();
-      // Cute pink tongue
-      ctx.fillStyle = '#ff7b93';
+      ctx.fillStyle = '#4f2836'; ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ff9bb2';
       ctx.beginPath(); ctx.ellipse(mx, my + 8, 14, 7, 0, 0, Math.PI * 2); ctx.fill();
-    } else if (M.mouth === 'frown' || M.mouth === 'slack') {
+    } else if (mouthType === 'frown' || mouthType === 'slack') {
       ctx.beginPath(); ctx.moveTo(mx - 22, my + 12); ctx.quadraticCurveTo(mx, my - 8, mx + 22, my + 12); ctx.stroke();
-    } else if (M.mouth === 'flat') {
+    } else if (mouthType === 'flat') {
       ctx.beginPath(); ctx.moveTo(mx - 20, my + 4); ctx.lineTo(mx + 20, my + 4); ctx.stroke();
-    } else if (M.mouth === 'wavy') {
+    } else if (mouthType === 'wavy') {
       ctx.beginPath();
-      ctx.moveTo(mx - 24, my + 4);
-      ctx.quadraticCurveTo(mx - 12, my - 6, mx, my + 4);
-      ctx.quadraticCurveTo(mx + 12, my + 14, mx + 24, my + 4);
+      ctx.moveTo(mx - 26, my + 6);
+      ctx.quadraticCurveTo(mx - 13, my - 6 + quiverY, mx, my + 6);
+      ctx.quadraticCurveTo(mx + 13, my + 16 - quiverY, mx + 26, my + 6);
       ctx.stroke();
-    } else if (M.mouth === 'o') {
+    } else if (mouthType === 'o') {
+      ctx.fillStyle = '#472534';
       ctx.beginPath(); ctx.ellipse(mx, my + 4, 15, 19, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    } else if (M.mouth === 'wavyOpen' || M.mouth === 'scream' || M.mouth === 'howl' || M.mouth === 'gape') {
-      const rw = M.mouth === 'howl' ? 36 : M.mouth === 'scream' ? 30 : 24;
-      const rh = M.mouth === 'howl' ? 28 : M.mouth === 'gape' ? 24 : 20;
+    } else if (mouthType === 'wavyOpen' || mouthType === 'scream' || mouthType === 'howl' || mouthType === 'gape') {
+      const rw = mouthType === 'howl' ? 36 : mouthType === 'scream' ? 30 : 24;
+      const rh = mouthType === 'howl' ? 28 : mouthType === 'gape' ? 24 : 20;
       ctx.beginPath(); ctx.ellipse(mx, my + 4, rw, rh, 0, 0, Math.PI * 2);
-      ctx.fillStyle = '#7e1724'; ctx.fill(); ctx.stroke();
-      // Shaking teeth strip
+      ctx.fillStyle = '#462133'; ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#fff9f2';
       ctx.fillRect(mx - rw * 0.65, my - rh + 4, rw * 1.3, 8);
-    } else if (M.mouth === 'grit' || M.mouth === 'gritWide') {
-      const rw = M.mouth === 'gritWide' ? 34 : 26;
+    } else if (mouthType === 'grit' || mouthType === 'gritWide') {
+      const rw = mouthType === 'gritWide' ? 34 : 26;
       ctx.fillStyle = '#fff9f2';
       ctx.beginPath(); ctx.roundRect ? ctx.roundRect(mx - rw, my - 10, rw * 2, 22, 8) : ctx.rect(mx - rw, my - 10, rw * 2, 22);
       ctx.fill(); ctx.stroke();
@@ -239,7 +313,7 @@
       for (let x = mx - rw + 12; x < mx + rw - 6; x += 12) {
         ctx.beginPath(); ctx.moveTo(x, my - 10); ctx.lineTo(x, my + 12); ctx.stroke();
       }
-    } else if (M.mouth === 'stitchGrin') {
+    } else if (mouthType === 'stitchGrin') {
       ctx.beginPath(); ctx.moveTo(mx - 32, my + 2); ctx.quadraticCurveTo(mx, my + 18, mx + 32, my + 2); ctx.stroke();
       ctx.lineWidth = 4;
       for (let i = -2; i <= 2; i++) {
@@ -263,7 +337,7 @@
     }
 
     // Sparkles (Mercy / Cheer)
-    if (M.sparkle) {
+    if (M.sparkle && !isTraumatized && !isDissociated) {
       ctx.fillStyle = '#fff394';
       for (const [sx, sy, sr] of [[34, 34, 14], [224, 42, 11]]) {
         ctx.beginPath();
@@ -278,10 +352,354 @@
     ctx.restore();
   }
 
-  function getFaceTexture(moodName, blink = false, lookX = 0, lookY = 0, bandaged = false) {
+  /* Module 7 & 8: Draw 1:1 Polygon-Clipped Top Surface (Bruises, Scores, Fissures, UV-Locked Face, Cut Lip)
+   * Pure vector Canvas2D pipeline — zero offscreen drawImage blits so it renders identically and
+   * crisply both onto Three.js WebGL CanvasTexture AND directly inside 2D fallback polygon clips!
+   */
+  function paintTopCapVector(ctx, piece, toScreen, scaleU, scaleV, bounds, anim = {}) {
+    const poly = piece.deformedPoly || piece.poly;
+    if (!poly || poly.length < 3) return;
+    const pal = BEM.CONFIG ? BEM.CONFIG.PALETTE : ['#ff9632'];
+    const baseHex = pal[(piece.colorIdx || 0) % pal.length];
+    const cj = getChroma(baseHex);
+    const t = anim.time || 0;
+    const decals = piece.traumaDecals;
+
+    // 1. Sub-Surface Chromatic Bruises (soft organic blotches in baseColor -28% lightness, +12% hue)
+    if (decals && decals.bruises && decals.bruises.length) {
+      for (const br of decals.bruises) {
+        const [cx, cy] = toScreen(br.x, br.z);
+        const rx = Math.max(8, br.r * scaleU);
+        const ry = Math.max(8, br.r * scaleV);
+        const rad = Math.max(rx, ry);
+        const g = ctx.createRadialGradient(cx, cy, rad * 0.12, cx, cy, rad);
+        g.addColorStop(0.0, getBruiseRgba(baseHex, 0.78 * (br.intensity || 1)));
+        g.addColorStop(0.55, getBruiseRgba(baseHex, 0.44 * (br.intensity || 1)));
+        g.addColorStop(1.0, getBruiseRgba(baseHex, 0));
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, br.angle || 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 2. Tenderizer Waffle Imprint Grid
+    if (decals && decals.waffleMarks && decals.waffleMarks.length) {
+      ctx.strokeStyle = getBruiseRgba(baseHex, 0.64);
+      ctx.lineWidth = Math.max(1.8, Math.min(scaleU, scaleV) * 0.022);
+      for (const wf of decals.waffleMarks) {
+        const [cx, cy] = toScreen(wf.x, wf.z);
+        const rr = Math.max(10, (wf.r || 0.35) * Math.min(scaleU, scaleV));
+        const step = Math.max(6, rr * 0.44);
+        for (let d = -rr; d <= rr; d += step) {
+          ctx.beginPath(); ctx.moveTo(cx - rr, cy + d); ctx.lineTo(cx + rr, cy + d); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(cx + d, cy - rr); ctx.lineTo(cx + d, cy + rr); ctx.stroke();
+        }
+      }
+    }
+
+    // 3. Stretch-Tear Micro-Fissures (pale stress-whitenings along stretched membrane)
+    if (decals && decals.fissures && decals.fissures.length) {
+      ctx.save();
+      ctx.strokeStyle = cj.fissureHex;
+      ctx.lineCap = 'round';
+      for (const fi of decals.fissures) {
+        const [cx, cy] = toScreen(fi.x, fi.z);
+        const len = (fi.len || 0.32) * Math.min(scaleU, scaleV);
+        const ca = Math.cos(fi.angle || 0), sa = Math.sin(fi.angle || 0);
+        ctx.globalAlpha = 0.62 * (fi.intensity || 1);
+        ctx.lineWidth = Math.max(1.6, Math.min(scaleU, scaleV) * 0.02);
+        ctx.beginPath();
+        ctx.moveTo(cx - ca * len * 0.5, cy - sa * len * 0.5);
+        ctx.quadraticCurveTo(cx - sa * 4, cy + ca * 4, cx + ca * len * 0.5, cy + sa * len * 0.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 4. Aborted-Cut Non-Severing Score Lines + Slow-Beading Chroma-Juice Droplets
+    if (decals && decals.scoreLines && decals.scoreLines.length) {
+      for (const sc of decals.scoreLines) {
+        const [u1, v1] = toScreen(sc.x1, sc.z1);
+        const [u2, v2] = toScreen(sc.x2, sc.z2);
+        ctx.strokeStyle = getBruiseRgba(baseHex, 0.88);
+        ctx.lineWidth = Math.max(2.6, Math.min(scaleU, scaleV) * 0.035);
+        ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(u1, v1); ctx.lineTo(u2, v2); ctx.stroke();
+        ctx.strokeStyle = cj.brightHex;
+        ctx.lineWidth = Math.max(1.1, Math.min(scaleU, scaleV) * 0.014);
+        ctx.beginPath(); ctx.moveTo(u1 + 1.2, v1 + 1.2); ctx.lineTo(u2 + 1.2, v2 + 1.2); ctx.stroke();
+        for (let k = 1; k <= 3; k++) {
+          const f = k / 4;
+          const bx = u1 + (u2 - u1) * f;
+          const by = v1 + (v2 - v1) * f;
+          const pulse = 0.65 + 0.35 * Math.sin(t * 2.4 + (sc.beadPhase || 0) + k * 1.7);
+          const br = Math.max(2.0, Math.min(scaleU, scaleV) * 0.024) * pulse;
+          ctx.fillStyle = cj.juiceHex;
+          ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.85)';
+          ctx.beginPath(); ctx.arc(bx - br * 0.3, by - br * 0.3, br * 0.36, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+
+    // 5. MODULE 7: UV-LOCKED ANATOMICAL FACE (clipped strictly to polygon — ZERO duplication!)
+    const rig = piece.faceRig;
+    if (piece.hasFace !== false && rig && rig.hasAnyFace) {
+      let lookX = anim.lookX || 0;
+      let lookY = anim.lookY || 0;
+      if (rig.missingSideDir && (piece.traumaLevel || 0) < 0.86) {
+        lookX = lookX * 0.45 + rig.missingSideDir[0] * 0.75;
+        lookY = lookY * 0.45 + rig.missingSideDir[1] * 0.75;
+      }
+      if (anim.direct2D) {
+        // Direct screen-coordinate face projection (works identically even if host Canvas2D ignores ctx.scale/clip!)
+        drawFaceDirect2D(ctx, piece, rig, toScreen, scaleU, scaleV, {
+          blink: !!anim.blink,
+          lookX,
+          lookY,
+          baseColor: baseHex,
+          time: t
+        });
+      } else {
+        const [fx, fz] = toScreen(rig.originOffsetX, rig.originOffsetZ);
+        const fw = rig.width * scaleU;
+        const fh = rig.height * scaleV;
+        ctx.save();
+        ctx.translate(fx, fz);
+        if (anim.extraRot) ctx.rotate(anim.extraRot);
+        if (rig.rot) ctx.rotate(rig.rot);
+        ctx.scale(fw / CONFIG.W, fh / CONFIG.H);
+        ctx.translate(-CONFIG.W * 0.5, -CONFIG.H * 0.5);
+        drawFaceCanvas(ctx, piece.mood || 'eager', {
+          noClear: true,
+          blink: !!anim.blink,
+          lookX,
+          lookY,
+          bandaged: !!piece.bandaged,
+          baseColor: baseHex,
+          traumaLevel: piece.traumaLevel || 0,
+          squeezePress: piece.squeezePress || 0,
+          unscrewedEyes: rig.unscrewedEyes,
+          bisected: !!rig.bisected,
+          time: t
+        });
+        ctx.restore();
+      }
+    }
+
+    // 6. Exposed Glossy Chroma-Jelly Cross-Section Lip Flush Along Bisected Cut Edges!
+    if (rig && rig.cutEdges && rig.cutEdges.length) {
+      for (const ce of rig.cutEdges) {
+        const pts = ce.jagged && ce.jagged.length >= 2 ? ce.jagged : [ce.a, ce.b];
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = cj.juiceHex;
+        ctx.lineWidth = Math.max(4.5, Math.min(scaleU, scaleV) * 0.068);
+        ctx.beginPath();
+        pts.forEach((pt, idx) => {
+          const [sx, sy] = toScreen(pt[0], pt[1]);
+          if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        });
+        ctx.stroke();
+        ctx.strokeStyle = cj.brightHex;
+        ctx.lineWidth = Math.max(1.8, Math.min(scaleU, scaleV) * 0.024);
+        ctx.beginPath();
+        pts.forEach((pt, idx) => {
+          const [sx, sy] = toScreen(pt[0], pt[1]);
+          if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        });
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
+  function renderTopCapCanvas(canvas, piece, anim = {}) {
+    if (!canvas || !piece) return;
+    const ctx = canvas.getContext('2d');
+    const S = canvas.width;
+    const poly = piece.deformedPoly || piece.poly;
+    if (!poly || poly.length < 3) return;
+    const b = BEM.PolyCut.polygonBounds(poly);
+    const spanX = Math.max(0.15, b.w);
+    const spanZ = Math.max(0.15, b.h);
+    const pad = 0.04;
+    const minX = b.minX - spanX * pad;
+    const minZ = b.minY - spanZ * pad;
+    const fullW = spanX * (1 + pad * 2);
+    const fullH = spanZ * (1 + pad * 2);
+    const scaleU = S / fullW;
+    const scaleV = S / fullH;
+    const toScreen = (x, z) => [((x - minX) / fullW) * S, ((z - minZ) / fullH) * S];
+
+    ctx.clearRect(0, 0, S, S);
+    ctx.save();
+    ctx.beginPath();
+    for (let i = 0; i < poly.length; i++) {
+      const [px, py] = toScreen(poly[i][0], poly[i][1]);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.clip();
+
+    paintTopCapVector(ctx, piece, toScreen, scaleU, scaleV, b, anim);
+
+    // Outer Specular Sheen Layer ABOVE bruises (keeps bruises visibly sub-surface!)
+    const gSpec = ctx.createLinearGradient(0, 0, S * 0.85, S * 0.85);
+    gSpec.addColorStop(0.0, 'rgba(255,255,255,0.26)');
+    gSpec.addColorStop(0.32, 'rgba(255,255,255,0.06)');
+    gSpec.addColorStop(0.65, 'rgba(255,255,255,0.0)');
+    gSpec.addColorStop(1.0, 'rgba(255,255,255,0.12)');
+    ctx.fillStyle = gSpec;
+    ctx.fillRect(0, 0, S, S);
+
+    ctx.restore();
+  }
+
+  /* Direct Screen-Coordinate Face Projection for 2D Fallback (strict per-landmark polygon visibility!) */
+  function drawFaceDirect2D(ctx, piece, rig, toScreen, scaleU, scaleV, opts = {}) {
+    const poly = piece.deformedPoly || piece.poly;
+    const M = MOODS[piece.mood || 'eager'] || MOODS.eager;
+    const trauma = piece.traumaLevel || 0;
+    const isDissociated = trauma >= 0.86;
+    const isTraumatized = trauma >= 0.56 && !isDissociated;
+    const isRattled = trauma >= 0.26 && !isTraumatized && !isDissociated;
+    const squeeze = piece.squeezePress || 0;
+    const t = opts.time || 0;
+    const cj = getChroma(opts.baseColor || '#ff9632');
+    const ink = '#281a12';
+
+    const hw = rig.width * 0.5;
+    const hh = rig.height * 0.5;
+    const cs = Math.cos(rig.rot || 0), sn = Math.sin(rig.rot || 0);
+    const uvToLocal = (u, v) => {
+      const lx = u * hw, lz = v * hh;
+      return [rig.originOffsetX + lx * cs - lz * sn, rig.originOffsetZ + lx * sn + lz * cs];
+    };
+    const uvToScreen = (u, v) => {
+      const [lx, lz] = uvToLocal(u, v);
+      return toScreen(lx, lz);
+    };
+    const unitPx = Math.max(5.5, Math.min(rig.width * scaleU, rig.height * scaleV) * 0.28);
+    const inside = (u, v) => {
+      const [lx, lz] = uvToLocal(u, v);
+      return BEM.PolyCut.pointInPolygon(lx, lz, poly);
+    };
+
+    const drawQuadPolyline = (x0, y0, cx, cy, x1, y1, segs = 8) => {
+      ctx.beginPath();
+      for (let i = 0; i <= segs; i++) {
+        const s = i / segs, os = 1 - s;
+        const px = os * os * x0 + 2 * os * s * cx + s * s * x1;
+        const py = os * os * y0 + 2 * os * s * cy + s * s * y1;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    };
+
+    // Soft rosy cheeks on calm/happy moods (strictly inside polygon!)
+    if (M.blush && !isTraumatized && !isDissociated) {
+      ctx.fillStyle = `rgba(255,148,162,${(0.42 * M.blush).toFixed(2)})`;
+      for (const s of [-1, 1]) {
+        if (inside(s * 0.62, 0.22)) {
+          const [bx, by] = uvToScreen(s * 0.62, 0.22);
+          ctx.beginPath(); ctx.arc(bx, by, unitPx * 0.36, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+
+    const lx = isDissociated ? 0 : (opts.lookX || 0) * unitPx * 0.22;
+    const ly = isDissociated ? -unitPx * 0.08 : (opts.lookY || 0) * unitPx * 0.16;
+    const pupScale = isRattled ? 0.52 : isTraumatized ? 0.46 : isDissociated ? 0.72 : (M.pupil || 1.0);
+    const unscrewed = rig.unscrewedEyes || { left: false, right: false };
+
+    // Draw Left & Right Eyes ONLY if that side falls inside this piece's polygon!
+    for (const s of [-1, 1]) {
+      const sideName = s < 0 ? 'left' : 'right';
+      const hasThisEye = s < 0 ? rig.hasLeftEye : rig.hasRightEye;
+      if (!hasThisEye) continue;
+      const eu = s * 0.406, ev = -0.125;
+      if (!inside(eu, ev) && !inside(eu * 0.75, ev)) continue;
+      const [ex, ey] = uvToScreen(eu, ev);
+      const r = unitPx * (0.58 + squeeze * 0.14);
+
+      if (M.eyes === 'sockets' || unscrewed[sideName]) {
+        ctx.fillStyle = '#33251d';
+        ctx.beginPath(); ctx.arc(ex, ey, r * 0.85, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#705849'; ctx.lineWidth = Math.max(1.5, r * 0.2);
+        ctx.beginPath(); ctx.moveTo(ex - r * 0.45, ey); ctx.lineTo(ex + r * 0.45, ey); ctx.stroke();
+      } else if (M.eyes === 'squeeze' || M.eyes === 'crush') {
+        ctx.strokeStyle = ink; ctx.lineWidth = Math.max(2.2, r * 0.34);
+        ctx.beginPath();
+        ctx.moveTo(ex - s * r * 0.85, ey - r * 0.55);
+        ctx.lineTo(ex + s * r * 0.65, ey);
+        ctx.lineTo(ex - s * r * 0.85, ey + r * 0.55);
+        ctx.stroke();
+      } else if (M.eyes === 'happy' || (opts.blink && OPEN_EYES[M.eyes] && !isDissociated)) {
+        ctx.strokeStyle = ink; ctx.lineWidth = Math.max(2.2, r * 0.34);
+        drawQuadPolyline(ex - r * 0.85, ey + r * 0.15, ex, ey + (M.eyes === 'happy' ? -r * 0.85 : r * 0.6), ex + r * 0.85, ey + r * 0.15);
+      } else {
+        ctx.fillStyle = isDissociated ? '#dde3e6' : '#ffffff';
+        ctx.strokeStyle = ink; ctx.lineWidth = Math.max(1.5, r * 0.18);
+        ctx.beginPath(); ctx.arc(ex, ey, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        const pr = Math.max(2.2, r * 0.56 * pupScale);
+        ctx.fillStyle = isDissociated ? '#586268' : ink;
+        ctx.beginPath(); ctx.arc(ex + lx, ey + ly, pr, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = isDissociated ? 'rgba(255,255,255,0.45)' : '#ffffff';
+        ctx.beginPath(); ctx.arc(ex + lx - pr * 0.3, ey + ly - pr * 0.3, Math.max(1.2, pr * 0.34), 0, Math.PI * 2); ctx.fill();
+      }
+
+      if (M.tears || isTraumatized || squeeze > 0.3) {
+        ctx.fillStyle = cj.brightHex;
+        ctx.beginPath(); ctx.arc(ex + s * r * 0.75, ey + r * 1.15, Math.max(2, r * 0.32), 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // Draw Mouth ONLY for the portion inside this piece's polygon (supports true half-mouth bisection!)
+    if (rig.hasMouth) {
+      const hasL = inside(-0.22, 0.44), hasC = inside(0, 0.44), hasR = inside(0.22, 0.44);
+      if (hasL || hasC || hasR) {
+        const u0 = hasL ? -0.22 : (hasC ? 0 : 0.08);
+        const u1 = hasR ? 0.22 : (hasC ? 0 : -0.08);
+        const [m0x, m0y] = uvToScreen(u0, 0.44);
+        const [m1x, m1y] = uvToScreen(u1, 0.44);
+        const [mcx, mcy] = uvToScreen((u0 + u1) * 0.5, 0.50);
+        const r = unitPx * 0.55;
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = Math.max(2.0, r * 0.32);
+        ctx.lineCap = 'round';
+        if (M.mouth === 'scream' || M.mouth === 'howl' || M.mouth === 'wavyOpen' || M.mouth === 'o' || squeeze > 0.35) {
+          ctx.fillStyle = '#462133';
+          const rw = Math.max(3, Math.abs(m1x - m0x) * 0.55 + r * 0.35);
+          ctx.beginPath(); ctx.ellipse(mcx, mcy, rw, r * 0.62, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        } else if (isDissociated || M.mouth === 'frown' || M.mouth === 'flat' || isTraumatized) {
+          const qy = isTraumatized ? Math.sin(t * 36) * 1.5 : 0;
+          drawQuadPolyline(m0x, m0y + qy, mcx, mcy - r * 0.4 - qy, m1x, m1y + qy);
+        } else {
+          drawQuadPolyline(m0x, m0y, mcx, mcy + r * 0.68, m1x, m1y);
+        }
+      }
+    }
+  }
+
+  /* Direct 2D Fallback Overlay Renderer (Zero offscreen drawImage — razor-sharp inside clip!) */
+  function drawPieceTopOverlay2D(ctx, piece, topPts, toScreen, scaleU, scaleV, anim = {}) {
+    if (!ctx || !piece || !topPts || topPts.length < 3) return;
+    ctx.save();
+    ctx.beginPath();
+    topPts.forEach((s, idx) => idx === 0 ? ctx.moveTo(s[0], s[1]) : ctx.lineTo(s[0], s[1]));
+    ctx.closePath();
+    ctx.clip();
+    paintTopCapVector(ctx, piece, toScreen, scaleU, scaleV, null, { ...anim, direct2D: true });
+    ctx.restore();
+  }
+
+  function getFaceTexture(moodName, blink = false, lookX = 0, lookY = 0, bandaged = false, baseColor = '#8462f5') {
     const qx = Math.round(lookX * 2);
     const qy = Math.round(lookY * 2);
-    const key = `${moodName}|${blink ? 1 : 0}|${qx}|${qy}|${bandaged ? 1 : 0}`;
+    const key = `${moodName}|${blink ? 1 : 0}|${qx}|${qy}|${bandaged ? 1 : 0}|${baseColor}`;
     if (texCache.has(key)) return texCache.get(key);
     if (texCache.size >= CONFIG.MAX_CACHE) {
       const oldest = texCache.keys().next().value;
@@ -292,12 +710,12 @@
     const cv = document.createElement('canvas');
     cv.width = CONFIG.W;
     cv.height = CONFIG.H;
-    drawFaceCanvas(cv.getContext('2d'), moodName, { blink, lookX: qx * 0.5, lookY: qy * 0.5, bandaged });
+    drawFaceCanvas(cv.getContext('2d'), moodName, { blink, lookX: qx * 0.5, lookY: qy * 0.5, bandaged, baseColor });
     const tex = new THREE.CanvasTexture(cv);
     tex.needsUpdate = true;
     texCache.set(key, tex);
     return tex;
   }
 
-  BEM.Faces = { CONFIG, MOODS, drawFaceCanvas, getFaceTexture };
+  BEM.Faces = { CONFIG, MOODS, drawFaceCanvas, renderTopCapCanvas, drawPieceTopOverlay2D, getFaceTexture };
 })(typeof window !== 'undefined' ? window : globalThis);

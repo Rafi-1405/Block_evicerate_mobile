@@ -28,20 +28,24 @@
         </div>
       </div>
 
-      <!-- Zero-Progression Open Board Size Selector -->
-      <div class="size-bar" id="size-bar" role="group" aria-label="Board Size">
-        <button type="button" data-size="4" class="active">4×4</button>
-        <button type="button" data-size="5">5×5</button>
-        <button type="button" data-size="6">6×6</button>
-        <button type="button" data-size="7">7×7</button>
-        <button type="button" data-size="shuffle">∞ Mix</button>
+      <div class="hud-subrow">
+        <!-- Zero-Progression Open Board Size Selector -->
+        <div class="size-bar" id="size-bar" role="group" aria-label="Board Size">
+          <button type="button" data-size="4" class="active">4×4</button>
+          <button type="button" data-size="5">5×5</button>
+          <button type="button" data-size="6">6×6</button>
+          <button type="button" data-size="7">7×7</button>
+          <button type="button" data-size="shuffle">∞ Mix</button>
+        </div>
+        <!-- Live Cross-Scene Meat Grinder / Wall-Occlusion Status Pill -->
+        <span id="grinder-pill" class="grinder-pill" hidden></span>
       </div>
     </header>
 
     <!-- Toast Feedback -->
     <div id="toast-banner" class="toast-banner" role="status" aria-live="polite"></div>
 
-    <!-- Bottom Thumb-Friendly Dock (Station Actions stacked cleanly above Tool Dock) -->
+    <!-- Bottom Thumb-Friendly Dock (respects Android nav bar & iOS home indicator safe insets!) -->
     <footer class="tool-dock-wrap">
       <div class="station-actions" id="station-actions"></div>
       <div class="tool-dock" id="tool-dock" role="toolbar" aria-label="Tools"></div>
@@ -80,7 +84,7 @@
         <div class="modal-head">
           <div>
             <h2>Block Eviscerate Mobile</h2>
-            <span class="ver-tag">v1.0.0 · 100% Offline Core</span>
+            <span class="ver-tag">v1.1.0 · Persistent World &amp; Trauma Engine</span>
           </div>
           <button type="button" id="btn-close-modal" class="close-btn" aria-label="Close">✕</button>
         </div>
@@ -88,7 +92,7 @@
         <section class="modal-section">
           <h3>Settings</h3>
           <div class="toggle-grid">
-            <label><input type="checkbox" id="chk-sound" checked> Procedural Audio</label>
+            <label><input type="checkbox" id="chk-sound" checked> Spatial Wall-Occluded Audio</label>
             <label><input type="checkbox" id="chk-haptics" checked> Phone Haptics</label>
             <label><input type="checkbox" id="chk-cinema" checked> Theatrical Cutscenes</label>
           </div>
@@ -115,6 +119,7 @@
   <!-- 100% Local Offline Scripts (Zero CDN!) -->
   <script defer src="./vendor/three.min.js"></script>
   <script defer src="./js/config.js"></script>
+  <script defer src="./js/worldstore.js"></script>
   <script defer src="./js/polycut.js"></script>
   <script defer src="./js/puzzle.js"></script>
   <script defer src="./js/matcap.js"></script>

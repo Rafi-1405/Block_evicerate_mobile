@@ -1,8 +1,8 @@
-/* Block Eviscerate Mobile — 100% Offline-First Service Worker
+/* Block Eviscerate Mobile — 100% Offline-First Service Worker (v1.1.0)
  * Pre-caches all local app files on install and serves strictly from cache
  * during play so turning off internet never affects gameplay.
  */
-const CACHE_NAME = 'bem-offline-v1.0.0';
+const CACHE_NAME = 'bem-offline-v1.1.0';
 const LOCAL_ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const LOCAL_ASSETS = [
   './css/app.css',
   './vendor/three.min.js',
   './js/config.js',
+  './js/worldstore.js',
   './js/polycut.js',
   './js/puzzle.js',
   './js/matcap.js',
@@ -39,7 +40,6 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
-  // Allow manual GitHub Releases update checks to hit the network directly
   if (url.hostname === 'api.github.com' || url.hostname.endsWith('githubusercontent.com')) {
     return;
   }

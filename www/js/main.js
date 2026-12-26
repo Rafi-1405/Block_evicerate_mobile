@@ -1,18 +1,19 @@
-/* Block Eviscerate Mobile — Main Controller, Touch Routing & Test Hooks
- * Ties together Orthographic 3D Engine, Endless Exact-Cover Cutting Puzzle,
- * Sliding Container -> Kitchen 10-Loop Workshop, Full Theatrical Cutscenes,
- * Procedural WebAudio, and Explicit Orbit Camera Mode.
+/* Block Eviscerate Mobile — Main Controller, Touch Routing & Verification Hooks (v1.1.0)
+ * Integrates:
+ * - Authoritative WorldStateStore (Module 6: zero-reset cross-scene continuity & audio wall occlusion)
+ * - 1:1 UV-locked Anatomical Face-Bisection on BOTH Puzzle Board and Kitchen (Module 7)
+ * - Direct Hand Slam, Hold-to-Squeeze, Aborted-Cut Scores, Tenderizer & 4-Tier Trauma (Module 8)
+ * - Strict Puzzle Board wooden-frame rail exclusion, live snap preview & mobile safe-area layout!
  */
 (function (global) {
   'use strict';
   const BEM = (global.BEM = global.BEM || {});
 
   const CONFIG = {
-    RACK_Z_BASE: 2.75,
-    RACK_SCALE: 0.48,
-    PUZZLE_CAM_Z: 1.55,
-    SWIPE_MIN_WORLD: 0.32,
-    HOLD_REPEAT_SEC: 0.24,
+    RACK_Z_BASE: 2.95,      // cleanly below wooden frame south rail (z = 2.45)!
+    RACK_SCALE: 0.46,
+    PUZZLE_CAM_Z: 1.45,
+    SWIPE_MIN_WORLD: 0.24,
     CIRCLE_STEP_RAD: 1.05
   };
 
@@ -21,39 +22,14 @@
     const canvas = document.getElementById('stage-canvas');
     const engine = BEM.Engine3D.createEngine(canvas);
 
-    // Core reactive game world state
-    const world = {
-      time: 0,
-      boardNum: 1,
-      boardSizeMode: 4, // 4 | 5 | 6 | 7 | 'shuffle'
-      trayN: 4,
-      activeStation: 'puzzle', // 'puzzle' | 'kitchen' | 'bowl'
-      activeTool: 'hand',
-      orbitMode: false,
-      activeSauce: null,
-      tiltGX: 0,
-      tiltGZ: 0,
-      nextPuzzleId: 1,
-      trayCleared: false,
-      firstCutCinemaDone: false,
-      puzzlePieces: [],
-      conveyorPieces: [],
-      containerItems: [],
-      kitchenPieces: [],
-      bowlItems: [],
-      stats: {
-        boardsCleared: 0,
-        cutsMade: 0,
-        kitchenActions: 0,
-        dinerServed: 0,
-        mosaics: 0
-      }
-    };
+    // Module 6: Single Authoritative Decoupled WorldStateStore!
+    const world = BEM.WorldStore.createWorldStateStore(C);
+    const trayOuterHalf = C.BOARD.insetWorld * 0.5 + C.BOARD.railWidth;
 
-    // UI elements
     const $ = id => document.getElementById(id);
     const ui = {
       boardBadge: $('board-badge'),
+      grinderPill: $('grinder-pill'),
       sizeBar: $('size-bar'),
       orbitBtn: $('btn-orbit'),
       resetCamBtn: $('btn-reset-cam'),
@@ -88,7 +64,6 @@
       toastTimer = setTimeout(() => ui.toast.classList.remove('show'), 2600);
     }
 
-    // Theatrical Cutscene Director
     const cutscenes = BEM.Cutscenes.createCutsceneDirector(engine, {
       onStart(scene) {
         document.body.classList.add('in-cinema');
@@ -103,7 +78,6 @@
       }
     });
 
-    // All 10 Loops Manager
     const loops = BEM.Loops.createLoopsManager(engine, cutscenes, world, {
       onToast: showToast,
       onStateChange: syncHUD,
@@ -169,17 +143,17 @@
     }
 
     function isTrayFull() {
-      const occ = occupiedCells(null);
-      return occ.size >= world.trayN * world.trayN;
+      return occupiedCells(null).size >= world.trayN * world.trayN;
     }
 
+    /* Clean 2-row staging layout strictly below the wooden tray rail & above bottom UI dock */
     function layoutRackPieces() {
       const loose = world.puzzlePieces.filter(p => !p.gridPos && !p.inContainer && !p.gone && !p.onConveyor);
       const count = loose.length;
       if (!count) return;
       const cs = engine.state.trayCellSize;
       const sc = CONFIG.RACK_SCALE;
-      const gap = 0.52;
+      const gap = 0.44;
       const rows = count <= 4 ? [loose] : [loose.slice(0, Math.ceil(count / 2)), loose.slice(Math.ceil(count / 2))];
       let zCur = CONFIG.RACK_Z_BASE;
       for (const row of rows) {
@@ -194,21 +168,38 @@
           p.homeX = x; p.homeZ = z; p.scale = sc;
           if (!p.userMoved) { p.wx = x; p.wz = z; }
         });
-        zCur += maxH + 0.55;
+        zCur += maxH + 0.42;
       }
     }
 
     function createPuzzlePieceObj(spec, spawnFromChute = false) {
       const cs = engine.state.trayCellSize;
       const nc = BEM.Puzzle.normCells(spec.cells);
-      const poly = BEM.PolyCut.polyominoToPolygon(nc.cells, cs, 0.045);
+      const rawPoly = spec.poly || BEM.PolyCut.polyominoToPolygon(nc.cells, cs, 0.045);
+      const deform = spec.deform || BEM.PolyCut.createDeformState(rawPoly, C.DEFORM.segsPerUnit);
+      const deformedPoly = BEM.PolyCut.computeDeformedPolygon(deform.basePoly, deform.dentOffsets, deform.elasticOffsets);
+      const faceRig = spec.faceRig !== undefined
+        ? spec.faceRig
+        : BEM.PolyCut.createFaceRig(deformedPoly);
+      const hasFace = spec.hasFace !== undefined
+        ? spec.hasFace
+        : !!(faceRig && faceRig.hasAnyFace);
+
       const p = {
         id: world.nextPuzzleId++,
         originId: spec.originId || world.nextPuzzleId,
         cells: nc.cells,
         w: nc.w,
         h: nc.h,
-        poly,
+        poly: rawPoly,
+        deform,
+        deformedPoly,
+        faceRig,
+        traumaDecals: spec.traumaDecals || BEM.PolyCut.createTraumaDecals(),
+        traumaLevel: spec.traumaLevel || 0,
+        traumaTier: BEM.WorldStore.traumaTier(spec.traumaLevel || 0),
+        wetnessTimer: spec.wetnessTimer || 0,
+        squeezePress: 0,
         colorIdx: spec.colorIdx !== undefined ? spec.colorIdx : (world.nextPuzzleId % C.PALETTE.length),
         sol: spec.sol || null,
         mod: spec.mod || null,
@@ -217,18 +208,20 @@
         bandaged: !!spec.bandaged,
         isFranken: !!spec.isFranken,
         mood: spec.mood || 'eager',
-        hasFace: true,
+        hasFace,
         gridPos: null,
         inContainer: false,
         gone: false,
         onConveyor: !!spec.onConveyor,
         userMoved: false,
         homeX: spec.wx || 0,
-        homeZ: spec.wz || CONFIG.RACK_Z_BASE,
+        homeZ: spec.wz || CONFIG.RACK_Z_BASE + 0.6,
         wx: spec.wx || 0,
-        wy: spawnFromChute ? 2.4 + Math.random() * 1.2 : C.BOARD.surfY,
-        wz: spec.wz || CONFIG.RACK_Z_BASE,
+        wy: spawnFromChute ? 2.4 + Math.random() * 1.0 : C.BOARD.surfY,
+        wz: spec.wz || CONFIG.RACK_Z_BASE + 0.6,
         scale: CONFIG.RACK_SCALE,
+        _tremorX: 0,
+        _tremorZ: 0,
         vis: null
       };
       p.vis = engine.buildPieceVisual(p);
@@ -238,19 +231,27 @@
     function injectHelperPuzzlePiece(opts) {
       const p = createPuzzlePieceObj({
         cells: opts.cells,
+        poly: opts.poly,
+        deform: opts.deform,
+        faceRig: opts.faceRig,
+        hasFace: opts.hasFace,
+        traumaDecals: opts.traumaDecals,
+        traumaLevel: opts.traumaLevel || 0,
+        wetnessTimer: opts.wetnessTimer || 0,
         colorIdx: opts.colorIdx,
+        isCut: opts.isCut,
         isFranken: opts.isFranken,
         bandaged: opts.bandaged,
         mood: opts.mood || 'bandaged',
-        wx: 1.8,
-        wz: CONFIG.RACK_Z_BASE
+        wx: 1.4,
+        wz: CONFIG.RACK_Z_BASE + 0.6
       }, true);
       p.userMoved = true;
+      BEM.Physics3D.enforcePuzzlePieceSafeBounds(p, trayOuterHalf, engine.state.trayCellSize, engine.state.containerX);
       world.puzzlePieces.push(p);
       syncHUD();
     }
 
-    /* Loop 9: Spawn living block on the moving Conveyor Belt */
     function spawnConveyorPiece() {
       if (world.conveyorPieces.length >= 4) return;
       const shapes = [
@@ -264,18 +265,16 @@
         cells,
         colorIdx: (Math.random() * C.PALETTE.length) | 0,
         onConveyor: true,
-        wx: -4.1,
-        wz: -3.45
+        wx: -3.9,
+        wz: -3.55
       });
       p.wy = 0.24;
-      p.scale = 0.65;
+      p.scale = 0.62;
       world.puzzlePieces.push(p);
       world.conveyorPieces.push(p);
     }
 
-    /* Load an endless procedurally generated board */
     function startBoard(boardNum, sizeMode, withCutscene = true) {
-      // Clean old pieces
       for (const p of world.puzzlePieces) engine.destroyPieceVisual(p.vis);
       world.puzzlePieces.length = 0;
       world.conveyorPieces.length = 0;
@@ -284,18 +283,20 @@
       world.trayCleared = false;
       world.firstCutCinemaDone = false;
       engine.state.hintGuide = null;
+      engine.state.dragPreview = null;
 
       const gen = BEM.Puzzle.generateEndlessLevel({ boardNum, size: sizeMode });
       world.trayN = gen.n;
-      engine.rebuildTrayMesh(gen.n);
+      engine.rebuildTrayMesh(gen.n, world.trayStains);
 
       for (const sp of gen.pieces) {
-        const p = createPuzzlePieceObj(sp, true);
-        world.puzzlePieces.push(p);
+        world.puzzlePieces.push(createPuzzlePieceObj(sp, true));
       }
       layoutRackPieces();
 
       world.activeStation = 'puzzle';
+      engine.setStationFraming('puzzle');
+      BEM.Audio.setActiveRoom('puzzle');
       engine.state.containerTargetX = C.STATIONS.containerRailMinX;
       engine.camState.wantX = C.STATIONS.puzzleX;
       engine.camState.wantZ = CONFIG.PUZZLE_CAM_Z;
@@ -311,7 +312,7 @@
       saveProgress();
     }
 
-    /* Toss any loose block or cut offcut into the Container (NEVER wasted!) */
+    /* Toss any loose block or cut offcut into Container (preserves 1:1 FaceRig, Dents & Trauma!) */
     function tossPieceIntoContainer(p) {
       if (!p || p.inContainer || p.gone) return;
       p.gridPos = null;
@@ -322,31 +323,58 @@
       const ci = world.conveyorPieces.indexOf(p);
       if (ci >= 0) world.conveyorPieces.splice(ci, 1);
 
+      const scaleToKitchen = 0.78 / Math.max(0.4, engine.state.trayCellSize);
+      const scaledPoly = BEM.PolyCut.scalePolygon(p.poly, scaleToKitchen, scaleToKitchen);
+      const scaledDeform = {
+        basePoly: BEM.PolyCut.scalePolygon(p.deform.basePoly, scaleToKitchen, scaleToKitchen),
+        dentOffsets: p.deform.dentOffsets.map(([dx, dz]) => [dx * scaleToKitchen, dz * scaleToKitchen]),
+        elasticOffsets: p.deform.basePoly.map(() => [0, 0])
+      };
+      const scaledRig = p.faceRig ? {
+        ...p.faceRig,
+        originOffsetX: p.faceRig.originOffsetX * scaleToKitchen,
+        originOffsetZ: p.faceRig.originOffsetZ * scaleToKitchen,
+        width: p.faceRig.width * scaleToKitchen,
+        height: p.faceRig.height * scaleToKitchen,
+        cutEdges: (p.faceRig.cutEdges || []).map(ce => ({
+          a: [ce.a[0] * scaleToKitchen, ce.a[1] * scaleToKitchen],
+          b: [ce.b[0] * scaleToKitchen, ce.b[1] * scaleToKitchen],
+          jagged: (ce.jagged || []).map(pt => [pt[0] * scaleToKitchen, pt[1] * scaleToKitchen])
+        }))
+      } : null;
+
       world.containerItems.push({
         cells: p.cells,
-        poly: BEM.PolyCut.polyominoToPolygon(p.cells, 0.78, 0.04),
+        poly: scaledPoly,
+        deform: scaledDeform,
+        faceRig: scaledRig,
+        traumaDecals: p.traumaDecals,
+        traumaLevel: p.traumaLevel || 0,
+        wetnessTimer: p.wetnessTimer || 0,
         colorIdx: p.colorIdx,
-        isCut: p.isCut
+        isCut: p.isCut,
+        bandaged: p.bandaged,
+        mood: p.mood
       });
       engine.syncContainerVisual(world.containerItems);
       engine.state.containerLidOpen = 1;
       setTimeout(() => { if (!world.trayCleared) engine.state.containerLidOpen = 0; }, 750);
-      BEM.Audio.SFX.containerDrop();
-      engine.emitParticles(engine.state.containerX, 1.1, 0, C.PALETTE[p.colorIdx % C.PALETTE.length], 10, { speed: 2.5, up: 4.0 });
+      BEM.Audio.SFX.containerDrop('puzzle');
+      const cj = BEM.WorldStore.deriveChromaJuice(C.PALETTE[p.colorIdx % C.PALETTE.length]);
+      engine.emitParticles(engine.state.containerX, 1.1, 0, cj.juiceHex, 10, { speed: 2.5, up: 4.0 });
 
-      // Original game detail: surviving cut twin REMEMBERS and watches in dread!
       for (const other of world.puzzlePieces) {
         if (other !== p && !other.inContainer && other.originId === p.originId) {
           other.mood = 'watch';
+          world.addTrauma(other, 0.14);
         }
       }
 
-      // Check if all leftovers were deposited after tray full -> celebrate & advance!
       const leftovers = world.puzzlePieces.filter(q => !q.gridPos && !q.inContainer && !q.gone && !q.onConveyor);
       if (world.trayCleared && leftovers.length === 0) {
         world.stats.boardsCleared++;
         engine.addTowerTile(world.boardNum);
-        showToast(`Board #${world.boardNum} cleared! Slide Container right to cook scraps!`, 'ok');
+        showToast(`Board #${world.boardNum} cleared! Slide Container right to Kitchen!`, 'ok');
         setTimeout(() => startBoard(world.boardNum + 1, world.boardSizeMode, true), 900);
       } else {
         showToast(`Tossed into Container (${world.containerItems.length} ready for Kitchen!)`, 'ok');
@@ -355,13 +383,12 @@
       saveProgress();
     }
 
-    /* Check Tray Completion */
     function checkBoardComplete() {
       if (world.trayCleared || !isTrayFull()) return;
       world.trayCleared = true;
       engine.state.hintGuide = null;
       for (const p of world.puzzlePieces) {
-        if (p.gridPos) p.mood = 'cheer';
+        if (p.gridPos) p.mood = (p.traumaLevel || 0) >= 0.56 ? 'anxious' : 'cheer';
         else if (!p.inContainer) p.mood = 'doomed';
       }
       const leftovers = world.puzzlePieces.filter(q => !q.gridPos && !q.inContainer && !q.gone && !q.onConveyor);
@@ -377,25 +404,52 @@
       });
     }
 
-    /* UNLIMITED Main-Board Grid-Seam Slicing (Scissors or Chef Knife) */
+    /* MODULE 7: UNLIMITED Main-Board Grid-Seam Slicing with 1:1 UV-LOCKED ANATOMICAL FACE BISECTION!
+     * Never duplicates faces! Cutting through faceBounds slices the face across the two grid halves;
+     * cutting off a corner creates a strictly faceless blind piece! Short swipes leave score lines!
+     */
     function tryCutPuzzlePieceBySwipe(x1, z1, x2, z2) {
-      engine.addBladeSweep(x1, z1, x2, z2, '#ffffff');
+      const grime = world.toolGrime[world.activeTool];
+      engine.addBladeSweep(x1, z1, x2, z2, grime ? grime.colorHex : '#ffffff');
       const mx = (x1 + x2) * 0.5, mz = (z1 + z2) * 0.5;
       const dx = x2 - x1, dz = z2 - z1;
-      if (Math.hypot(dx, dz) < CONFIG.SWIPE_MIN_WORLD) return false;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.08) return false;
 
-      // Pick closest cuttable puzzle piece near swipe midpoint
       let target = null, bestD = Infinity;
       for (const p of world.puzzlePieces) {
-        if (p.inContainer || p.gone || (p.w <= 1 && p.h <= 1)) continue;
+        if (p.inContainer || p.gone) continue;
         const d = Math.hypot(p.wx - mx, p.wz - mz);
-        const reach = Math.max(p.w, p.h) * engine.state.trayCellSize * p.scale * 0.85 + 0.45;
+        const reach = Math.max(p.w, p.h) * engine.state.trayCellSize * p.scale * 0.90 + 0.45;
         if (d < reach && d < bestD) { bestD = d; target = p; }
       }
       if (!target) return false;
 
-      // Determine vertical vs horizontal seam closest to swipe line!
-      const cs = engine.state.trayCellSize * target.scale;
+      const cj = BEM.WorldStore.deriveChromaJuice(C.PALETTE[target.colorIdx % C.PALETTE.length]);
+      const cellS = engine.state.trayCellSize;
+
+      // Aborted short pinch or 1x1 nick -> permanent shallow score line instead of severing!
+      if (len < CONFIG.SWIPE_MIN_WORLD || (target.w <= 1 && target.h <= 1)) {
+        const sc = target.scale || 1;
+        const lx1 = (x1 - target.wx) / sc, lz1 = (z1 - target.wz) / sc;
+        const lx2 = (x2 - target.wx) / sc, lz2 = (z2 - target.wz) / sc;
+        const seg = BEM.PolyCut.clipSegmentToPolygonScore(target.deformedPoly || target.poly, lx1, lz1, lx2, lz2) ||
+          { x1: -0.18, z1: -0.05, x2: 0.18, z2: 0.05 };
+        target.traumaDecals.scoreLines.push({ ...seg, depth: 0.55, beadPhase: world.time });
+        target.wetnessTimer = Math.max(target.wetnessTimer || 0, 7.5);
+        world.addTrauma(target, C.TRAUMA.abortedCutDelta);
+        world.setToolGrime(world.activeTool, target.colorIdx, cj.base);
+        world.stats.abortedScores++;
+        target.mood = 'pain';
+        if (target.vis) target.vis.capDirty = true;
+        BEM.Audio.SFX.abortedScore('puzzle');
+        engine.emitParticles(target.wx, 0.45, target.wz, cj.juiceHex, 6, { speed: 2.0, up: 2.8 });
+        showToast('Shallow pinch left a weeping score groove!', 'info');
+        syncHUD();
+        return true;
+      }
+
+      const cs = cellS * target.scale;
       const preferVertical = Math.abs(dz) >= Math.abs(dx);
       let axis = preferVertical ? 'v' : 'h';
       if (axis === 'v' && target.w <= 1) axis = 'h';
@@ -409,6 +463,14 @@
       const parts = BEM.Puzzle.partsFor(target.cells, axis, k);
       if (parts.length < 2) return false;
 
+      // Exact seam coordinate in parent's unscaled local polygon space
+      const seamX = (k - target.w * 0.5) * cellS;
+      const seamZ = (k - target.h * 0.5) * cellS;
+      const pb = BEM.PolyCut.polygonBounds(target.poly);
+      const cutSeg = axis === 'v'
+        ? [[[seamX, pb.minY], [seamX, pb.maxY]]]
+        : [[[pb.minX, seamZ], [pb.maxX, seamZ]]];
+
       const executeSplit = () => {
         const idx = world.puzzlePieces.indexOf(target);
         if (idx < 0) return;
@@ -417,42 +479,81 @@
         const ci = world.conveyorPieces.indexOf(target);
         if (ci >= 0) world.conveyorPieces.splice(ci, 1);
 
-        // Neighbors flinch in horror!
+        // Coat tool blade in this block's chroma-juice color!
+        world.setToolGrime(world.activeTool, target.colorIdx, cj.base);
+
+        // If cut happened directly on the tray, leave damp chroma smear!
+        if (target.gridPos) {
+          world.addTrayStain(target.wx, target.wz, cj.base, 0.36, 0.95);
+        }
+
         for (const nb of world.puzzlePieces) {
-          if (!nb.inContainer && !nb.gridPos) nb.mood = 'shock';
+          if (!nb.inContainer && !nb.gridPos) {
+            nb.mood = 'shock';
+            world.addTrauma(nb, 0.12);
+          }
         }
 
         const dirX = axis === 'v' ? 1 : 0;
         const dirZ = axis === 'h' ? 1 : 0;
-        parts.forEach((pt, pi) => {
-          const offset = (pt.side === 0 ? -0.42 : 0.42);
+        const nextTrauma = Math.min(1, (target.traumaLevel || 0) + C.TRAUMA.cutDelta);
+
+        // Compute each child's exact UV shift using pt.x0 / pt.y0 (original pre-normalized grid origin!)
+        const built = parts.map((pt, pi) => {
+          const shiftX = ((pt.x0 || 0) + pt.w * 0.5 - target.w * 0.5) * cellS;
+          const shiftZ = ((pt.y0 || 0) + pt.h * 0.5 - target.h * 0.5) * cellS;
+          const nc = BEM.Puzzle.normCells(pt.cells);
+          const childPoly = BEM.PolyCut.polyominoToPolygon(nc.cells, cellS, 0.045);
+          const childRig = BEM.PolyCut.inheritFaceRig(target.faceRig, childPoly, [shiftX, shiftZ], cutSeg, null);
+          const childDecals = BEM.PolyCut.inheritTraumaDecals(target.traumaDecals, childPoly, [shiftX, shiftZ]);
+          return { pt, pi, shiftX, shiftZ, childPoly, childRig, childDecals };
+        });
+
+        const faceless = built.find(b => !b.childRig || !b.childRig.hasAnyFace);
+        if (faceless) {
+          for (const b of built) {
+            if (b.childRig && b.childRig.hasAnyFace) {
+              const sdx = faceless.shiftX - b.shiftX, sdz = faceless.shiftZ - b.shiftZ;
+              const sdl = Math.hypot(sdx, sdz) || 1;
+              b.childRig.missingSideDir = [sdx / sdl, sdz / sdl];
+            }
+          }
+        }
+
+        for (const item of built) {
+          const offset = item.pt.side === 0 ? -0.40 : 0.40;
           const child = createPuzzlePieceObj({
             originId: target.originId,
-            cells: pt.cells,
+            cells: item.pt.cells,
+            poly: item.childPoly,
+            faceRig: item.childRig,
+            hasFace: !!(item.childRig && item.childRig.hasAnyFace),
+            traumaDecals: item.childDecals,
+            traumaLevel: nextTrauma,
+            wetnessTimer: C.DEFORM.wetnessInitialSec,
             colorIdx: target.colorIdx,
             isCut: true,
-            mood: pi === 0 ? 'pain' : 'agony',
+            mood: nextTrauma >= 0.86 ? 'rolled' : (item.pi === 0 ? 'pain' : 'agony'),
             wx: target.wx + dirX * offset,
             wz: target.wz + dirZ * offset
           });
           child.userMoved = true;
           child.wy = 0.22;
+          BEM.Physics3D.enforcePuzzlePieceSafeBounds(child, trayOuterHalf, cellS, engine.state.containerX);
           world.puzzlePieces.push(child);
-        });
+        }
         world.stats.cutsMade++;
         engine.state.hintGuide = null;
         syncHUD();
         saveProgress();
       };
 
-      // Full Theatrical Surgical Cut Cutscene!
       target.mood = 'strain';
-      const colHex = C.PALETTE[target.colorIdx % C.PALETTE.length];
-      cutscenes.playSurgicalCut(target.wx, target.wz, colHex, executeSplit);
+      cutscenes.playSurgicalCut(target.wx, target.wz, cj.base, executeSplit);
       return true;
     }
 
-    /* ---------- Touch & Pointer Routing (Explicit Orbit Toggle!) ---------- */
+    /* ---------- Touch & Pointer Routing ---------- */
     const ptr = {
       active: new Map(),
       pinchDist: 0,
@@ -461,9 +562,13 @@
       draggingContainer: false,
       swipeStart: null,
       lastXZ: null,
+      downScreen: null,
+      downTime: 0,
+      holdingSqueeze: false,
+      movedPx: 0,
+      velHist: [],
       circleAccum: 0,
-      lastAngle: 0,
-      holdTimer: 0
+      lastAngle: 0
     };
 
     function pickPuzzlePiece(wx, wz) {
@@ -471,7 +576,7 @@
       for (let i = world.puzzlePieces.length - 1; i >= 0; i--) {
         const p = world.puzzlePieces[i];
         if (p.inContainer || p.gone) continue;
-        const reach = Math.max(p.w, p.h) * engine.state.trayCellSize * p.scale * 0.6 + 0.35;
+        const reach = Math.max(p.w, p.h) * engine.state.trayCellSize * p.scale * 0.62 + 0.35;
         const d = Math.hypot(p.wx - wx, p.wz - wz);
         if (d < reach && d < bd) { bd = d; best = p; }
       }
@@ -479,7 +584,7 @@
     }
 
     function overContainer(wx, wz) {
-      return Math.abs(wx - engine.state.containerX) < 1.35 && Math.abs(wz) < 1.45;
+      return Math.abs(wx - engine.state.containerX) < 1.15 && Math.abs(wz) < 1.35;
     }
 
     canvas.addEventListener('pointerdown', e => {
@@ -488,23 +593,37 @@
       canvas.setPointerCapture(e.pointerId);
       ptr.active.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-      // 2-finger pinch zoom works anytime!
       if (ptr.active.size === 2) {
         const pts = [...ptr.active.values()];
         ptr.pinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (ptr.holdingSqueeze && ptr.dragKitchen) loops.releaseHoldSqueeze(ptr.dragKitchen);
         ptr.dragPiece = null;
         ptr.dragKitchen = null;
+        ptr.holdingSqueeze = false;
         ptr.swipeStart = null;
+        engine.state.dragPreview = null;
         return;
       }
 
-      // Explicit Orbit Mode ON -> 1-finger rotates 360° Orthographic Camera!
+      // Right-click on Cleaver/Hammer toggles blunt Flat-Slap!
+      if (e.button === 2 && world.activeStation === 'kitchen' && world.activeTool === 'cleaver') {
+        world.bluntFlatMode = !world.bluntFlatMode;
+        syncHUD();
+        showToast(world.bluntFlatMode ? 'Cleaver Flat-Slap ON (blunt dents & bruises!)' : 'Cleaver Edge ON (sharp chops!)', 'info');
+        return;
+      }
+
       if (world.orbitMode || e.button === 2) return;
 
       const xz = engine.screenToBoardXZ(e.clientX, e.clientY, 0.14);
       ptr.lastXZ = xz;
-      ptr.holdTimer = 0;
+      ptr.downScreen = { x: e.clientX, y: e.clientY };
+      ptr.downTime = world.time;
+      ptr.movedPx = 0;
+      ptr.holdingSqueeze = false;
+      ptr.velHist.length = 0;
       ptr.circleAccum = 0;
+      world.pointerWorld = { x: xz.x, z: xz.z, active: true, speed: 0 };
 
       if (world.activeStation === 'bowl') {
         loops.shakeFidgetBowl();
@@ -512,7 +631,6 @@
       }
 
       if (world.activeStation === 'puzzle') {
-        // Slide Container directly by dragging it right!
         if (world.activeTool === 'hand' && overContainer(xz.x, xz.z)) {
           ptr.draggingContainer = true;
           ptr.swipeStart = xz;
@@ -529,8 +647,9 @@
           hit.onConveyor = false;
           hit.userMoved = true;
           hit.scale = 1.0;
-          hit.mood = 'hope';
-          BEM.Audio.SFX.pickup();
+          hit.wy = 0.85; // clearly elevated ABOVE wooden frame rails!
+          hit.mood = (hit.traumaLevel || 0) >= 0.56 ? 'scared' : 'hope';
+          BEM.Audio.SFX.pickup('puzzle', hit.traumaLevel || 0);
         }
         return;
       }
@@ -542,14 +661,14 @@
           if (hit) {
             ptr.dragKitchen = hit;
             hit.body.dragging = true;
-            hit.body.y = 0.65;
-            hit.mood = 'shock';
-            BEM.Audio.SFX.pickup();
+            hit.body.armedForSlam = false;
+            hit.body.y = 0.55;
+            hit.mood = (hit.traumaLevel || 0) >= 0.86 ? 'rolled' : 'shock';
+            BEM.Audio.SFX.pickup('kitchen', hit.traumaLevel || 0);
           }
         } else if (t === 'scissors' || t === 'knife' || t === 'cleaver' || t === 'stapler') {
           ptr.swipeStart = xz;
         } else {
-          // Immediate tactile hit for tap/hold/circle tools (Hammer, Mincer, Screwdriver, Drill, Wrench, Spring, Torch, Bandage, Grater)
           loops.applyPointTool(t, xz.x, xz.z);
           ptr.swipeStart = xz;
         }
@@ -557,13 +676,18 @@
     });
 
     canvas.addEventListener('pointermove', e => {
+      const xz = engine.screenToBoardXZ(e.clientX, e.clientY, 0.14);
+      const prevW = world.pointerWorld;
+      const spd = prevW.active ? Math.hypot(xz.x - prevW.x, xz.z - prevW.z) * 40 : 0;
+      world.pointerWorld = { x: xz.x, z: xz.z, active: true, speed: spd };
+
       if (!ptr.active.has(e.pointerId)) return;
       const prev = ptr.active.get(e.pointerId);
       const dxPx = e.clientX - prev.x;
       const dyPx = e.clientY - prev.y;
+      ptr.movedPx += Math.hypot(dxPx, dyPx);
       ptr.active.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-      // Pinch zoom
       if (ptr.active.size === 2) {
         const pts = [...ptr.active.values()];
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
@@ -575,17 +699,14 @@
         return;
       }
 
-      // Explicit Orbit Camera Rotation (full 360° yaw + pitch tilt!)
       if (world.orbitMode || e.buttons === 2) {
         engine.camState.wantYaw -= dxPx * 0.009;
         engine.camState.wantPitch = Math.max(C.CAMERA.minPitch, Math.min(C.CAMERA.maxPitch, engine.camState.wantPitch + dyPx * 0.007));
         return;
       }
 
-      const xz = engine.screenToBoardXZ(e.clientX, e.clientY, 0.14);
-
       if (ptr.draggingContainer && ptr.swipeStart) {
-        if (xz.x - ptr.swipeStart.x > 1.1) {
+        if (xz.x - ptr.swipeStart.x > 1.0) {
           ptr.draggingContainer = false;
           ptr.swipeStart = null;
           loops.slideToKitchen();
@@ -594,23 +715,46 @@
       }
 
       if (ptr.dragPiece) {
-        ptr.dragPiece.wx = xz.x;
-        ptr.dragPiece.wz = xz.z;
-        ptr.dragPiece.wy = 0.65;
+        const p = ptr.dragPiece;
+        p.wx = xz.x;
+        p.wz = xz.z;
+        p.wy = 0.85;
         engine.state.containerLidOpen = overContainer(xz.x, xz.z) ? 1 : (world.trayCleared ? 1 : 0);
+
+        // Live snap ghost preview on the wooden board!
+        const snap = findBestSnap(p, p.wx, p.wz);
+        if (snap) {
+          engine.state.dragPreview = { cells: p.cells, pos: snap, valid: true };
+        } else if (Math.abs(p.wx) < trayOuterHalf + 0.5 && Math.abs(p.wz) < trayOuterHalf + 0.5) {
+          const { gx, gy } = worldToGridFloat(p.wx, p.wz, p.w, p.h);
+          engine.state.dragPreview = { cells: p.cells, pos: { x: Math.round(gx), y: Math.round(gy) }, valid: false };
+        } else {
+          engine.state.dragPreview = null;
+        }
         return;
       }
 
       if (ptr.dragKitchen) {
-        ptr.dragKitchen.body.x = xz.x;
-        ptr.dragKitchen.body.z = xz.z;
-        ptr.dragKitchen.body.vx = (xz.x - (ptr.lastXZ ? ptr.lastXZ.x : xz.x)) * 18;
-        ptr.dragKitchen.body.vz = (xz.z - (ptr.lastXZ ? ptr.lastXZ.z : xz.z)) * 18;
+        // Cancel hold-to-squeeze if user begins dragging meaningfully (> 18px)
+        if (ptr.holdingSqueeze && ptr.movedPx > 18) {
+          loops.releaseHoldSqueeze(ptr.dragKitchen);
+          ptr.holdingSqueeze = false;
+        }
+        if (!ptr.holdingSqueeze) {
+          const vx = (xz.x - (ptr.lastXZ ? ptr.lastXZ.x : xz.x)) * 22;
+          const vz = (xz.z - (ptr.lastXZ ? ptr.lastXZ.z : xz.z)) * 22;
+          ptr.dragKitchen.body.x = xz.x;
+          ptr.dragKitchen.body.z = xz.z;
+          ptr.dragKitchen.body.y = 0.65;
+          ptr.dragKitchen.body.vx = vx;
+          ptr.dragKitchen.body.vz = vz;
+          ptr.velHist.push({ vx, vz });
+          if (ptr.velHist.length > 4) ptr.velHist.shift();
+        }
         ptr.lastXZ = xz;
         return;
       }
 
-      // Continuous gestures in Kitchen (Grater scrub, Torch sweep, Screwdriver/Wrench circle)
       if (world.activeStation === 'kitchen' && ptr.swipeStart) {
         const t = world.activeTool;
         if (t === 'grater' || t === 'torch' || t === 'drill') {
@@ -645,6 +789,7 @@
       if (ptr.dragPiece) {
         const p = ptr.dragPiece;
         ptr.dragPiece = null;
+        engine.state.dragPreview = null;
         if (overContainer(p.wx, p.wz)) {
           tossPieceIntoContainer(p);
           return;
@@ -655,23 +800,65 @@
           const pos = gridToWorld(snap.x, snap.y, p.w, p.h);
           p.wx = pos.x; p.wz = pos.z; p.wy = C.BOARD.surfY;
           p.scale = 1.0;
-          p.mood = p.bandaged ? 'bandaged' : 'proud';
+          p.mood = p.bandaged ? 'bandaged' : ((p.traumaLevel || 0) >= 0.56 ? 'anxious' : 'proud');
           engine.state.hintGuide = null;
-          BEM.Audio.SFX.pianoPlace();
+
+          // MODULE 6.4: Cross-Scene Leak & Stain Transfer (freshly cut/weeping pieces leave damp smears on Puzzle Tray!)
+          if ((p.wetnessTimer || 0) > 0) {
+            const colHex = C.PALETTE[(p.colorIdx || 0) % C.PALETTE.length];
+            const wetFrac = Math.min(1, p.wetnessTimer / C.DEFORM.wetnessInitialSec);
+            for (const [cx, cy] of p.cells) {
+              const slotPos = gridToWorld(snap.x + cx, snap.y + cy, 1, 1);
+              world.addTrayStain(slotPos.x, slotPos.z, colHex, 0.34, wetFrac);
+            }
+          }
+
+          BEM.Audio.SFX.pianoPlace('puzzle');
           checkBoardComplete();
         } else {
+          // STRICT WOODEN-RAIL EXCLUSION: never rest impaled through the wooden frame border!
           p.wy = C.BOARD.surfY;
           p.scale = CONFIG.RACK_SCALE;
           p.mood = p.isCut ? 'beg' : 'eager';
+          BEM.Physics3D.enforcePuzzlePieceSafeBounds(p, trayOuterHalf, engine.state.trayCellSize, engine.state.containerX);
         }
         syncHUD();
         return;
       }
 
       if (ptr.dragKitchen) {
-        ptr.dragKitchen.body.dragging = false;
-        ptr.dragKitchen.mood = 'scared';
+        const kp = ptr.dragKitchen;
         ptr.dragKitchen = null;
+        kp.body.dragging = false;
+
+        if (ptr.holdingSqueeze) {
+          ptr.holdingSqueeze = false;
+          loops.releaseHoldSqueeze(kp);
+          syncHUD();
+          return;
+        }
+
+        // Dropped into Auto-Grinding Meat Grinder hopper!
+        if (loops.overGrinderHopper(kp.body.x, kp.body.z)) {
+          loops.feedMeatGrinder(kp);
+          return;
+        }
+
+        // Module 8.3: Track release velocity for Kinetic Wall / Board Slam!
+        let avgVx = kp.body.vx, avgVz = kp.body.vz;
+        if (ptr.velHist.length) {
+          avgVx = ptr.velHist.reduce((s, v) => s + v.vx, 0) / ptr.velHist.length;
+          avgVz = ptr.velHist.reduce((s, v) => s + v.vz, 0) / ptr.velHist.length;
+        }
+        kp.body.vx = Math.max(-18, Math.min(18, avgVx));
+        kp.body.vz = Math.max(-18, Math.min(18, avgVz));
+        const speed = Math.hypot(kp.body.vx, kp.body.vz);
+        if (speed >= C.PHYSICS.slamThreshold) {
+          kp.body.armedForSlam = true;
+          kp.body.vy = -5.5; // slam straight onto the butcher block!
+        } else {
+          kp.mood = (kp.traumaLevel || 0) >= 0.86 ? 'rolled' : 'scared';
+        }
         return;
       }
 
@@ -699,7 +886,6 @@
       engine.camState.wantZoom = Math.max(C.CAMERA.minZoom, Math.min(C.CAMERA.maxZoom, engine.camState.wantZoom * f));
     }, { passive: false });
 
-    // Accelerometer / DeviceOrientation tilt for Loop 10 Fidget Bowl!
     if (global.addEventListener) {
       global.addEventListener('deviceorientation', ev => {
         if (world.activeStation !== 'bowl') return;
@@ -725,10 +911,14 @@
       if (!list.some(t => t.id === world.activeTool)) world.activeTool = 'hand';
       ui.toolDock.innerHTML = '';
       for (const tool of list) {
+        const grime = world.toolGrime[tool.id];
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = `tool-pill ${world.activeTool === tool.id ? 'active' : ''}`;
-        btn.innerHTML = `<span class="t-ico">${tool.icon}</span><span class="t-name">${tool.name}</span><span class="t-gest">${tool.gesture}</span>`;
+        const grimeHtml = grime
+          ? `<span class="t-grime" style="background:${grime.juiceHex};box-shadow:0 0 0 2px ${grime.colorHex}55" title="Coated in chroma-juice"></span>`
+          : '';
+        btn.innerHTML = `${grimeHtml}<span class="t-ico">${tool.icon}</span><span class="t-name">${tool.name}</span><span class="t-gest">${tool.gesture}</span>`;
         btn.title = tool.desc;
         btn.addEventListener('click', () => {
           BEM.Audio.SFX.unlock();
@@ -738,6 +928,7 @@
             syncHUD();
           } else {
             renderToolsDock();
+            renderStationActions();
           }
           showToast(`${tool.icon} ${tool.name}: ${tool.desc}`, 'info');
         });
@@ -765,19 +956,19 @@
           const h = BEM.Puzzle.findLiveHint(world.trayN, world.puzzlePieces);
           if (h.kind === 'place' && h.piece) {
             engine.state.hintGuide = { kind: 'place', cells: h.piece.cells, pos: h.pos };
-            showToast('Hint: Drop the highlighted piece into the glowing green zone!', 'ok');
+            showToast('Hint: Drop the highlighted piece into the green zone!', 'ok');
           } else if (h.kind === 'cut' && h.piece) {
             engine.state.hintGuide = { kind: 'cut', wx: h.piece.wx, wz: h.piece.wz, axis: h.seam.axis, len: 1.8 };
             world.activeTool = 'scissors';
             renderToolsDock();
-            showToast('Hint: Slice across the glowing red seam!', 'ok');
+            showToast('Hint: Slice across the glowing seam!', 'ok');
           } else if (h.kind === 'remove') {
             showToast('Hint: Pull one misplaced piece off the tray first!', 'info');
           } else {
             showToast('Hint: Unlimited cuts! Slice any block to fit remaining cells!', 'info');
           }
         });
-        addBtn('🎲 New Board', 'act-new', () => startBoard(world.boardNum + 1, world.boardSizeMode, true));
+        addBtn('🎲 New', 'act-new', () => startBoard(world.boardNum + 1, world.boardSizeMode, true));
         addBtn(
           `📦 Container (${world.containerItems.length}) → Kitchen`,
           'act-kitchen',
@@ -786,19 +977,30 @@
         );
       } else if (world.activeStation === 'kitchen') {
         addBtn('← Tray', 'act-back', () => loops.slideToPuzzle());
-        addBtn(`🧬 Mold (${engine.state.diceCubes.length})`, 'act-mold', () => toggleSheet('mold'), !pre.mold.ready);
-        addBtn('🔔 Diner Bell', 'act-diner', () => loops.ringDinerBell(), !pre.diner.ready);
+        addBtn('⚙️ Grind', 'act-grind', () => loops.feedMeatGrinder(), world.kitchenPieces.length === 0);
+        if (world.activeTool === 'cleaver') {
+          addBtn(
+            world.bluntFlatMode ? '🪓 Mode: Flat-Slap' : '🪓 Mode: Sharp',
+            world.bluntFlatMode ? 'act-diner' : 'act-belt',
+            () => { world.bluntFlatMode = !world.bluntFlatMode; renderStationActions(); }
+          );
+        }
+        if (world.kitchenPieces.length > 0) {
+          addBtn('↩ To Tray', 'act-mercy', () => loops.sendKitchenPieceToTray());
+        }
+        addBtn(`🧬 Mold (${world.kitchenDiceCubes.length})`, 'act-mold', () => toggleSheet('mold'), !pre.mold.ready);
+        addBtn('🔔 Diner', 'act-diner', () => loops.ringDinerBell(), !pre.diner.ready);
         addBtn('🧃 Sauce', 'act-sauce', () => toggleSheet('sauce'), !pre.distill.ready);
         addBtn('🗜️ Press', 'act-press', () => loops.pullHydraulicLever(), !pre.hydraulic.ready);
-        if (world.kitchenPieces.some(p => p.bandaged)) {
-          addBtn('🩹 Send Helper → Tray', 'act-mercy', () => loops.sendHealedToTray());
-        }
-        addBtn('🫧 Bowl →', 'act-bowl', () => loops.openFidgetBowl(), !pre.bowl.ready);
+        addBtn('🫧 Bowl', 'act-bowl', () => loops.openFidgetBowl(), !pre.bowl.ready);
       } else if (world.activeStation === 'bowl') {
         addBtn('← Kitchen', 'act-back', () => {
           world.activeStation = 'kitchen';
+          engine.setStationFraming('kitchen');
+          BEM.Audio.setActiveRoom('kitchen');
           engine.camState.wantX = C.STATIONS.kitchenX;
-          engine.camState.wantZoom = 0.96;
+          engine.camState.wantZ = 0.2;
+          engine.camState.wantZoom = 1.0;
           syncHUD();
         });
         addBtn('📳 Shake Bowl!', 'act-shake', () => loops.shakeFidgetBowl());
@@ -828,9 +1030,26 @@
           b.classList.toggle('active', world.boardSizeMode === val);
         });
       }
+      syncGrinderPill();
       renderToolsDock();
       renderStationActions();
       renderLoopsModalList();
+    }
+
+    function syncGrinderPill() {
+      if (!ui.grinderPill) return;
+      const job = world.grinder.activeJob;
+      if (!job) {
+        ui.grinderPill.hidden = true;
+        return;
+      }
+      ui.grinderPill.hidden = false;
+      const pct = Math.round(job.progress * 100);
+      const muffled = world.activeStation === 'puzzle';
+      ui.grinderPill.textContent = muffled
+        ? `🔇 Wall Grinder ${pct}%`
+        : `⚙️ Grinding ${pct}%`;
+      ui.grinderPill.className = `grinder-pill ${muffled ? 'occluded' : 'live'}`;
     }
 
     function renderLoopsModalList() {
@@ -846,7 +1065,6 @@
       }
     }
 
-    // Bind static buttons
     if (ui.sizeBar) {
       ui.sizeBar.querySelectorAll('button').forEach(b => {
         b.addEventListener('click', () => {
@@ -867,9 +1085,9 @@
       ui.resetCamBtn.addEventListener('click', () => {
         engine.camState.wantYaw = C.CAMERA.defaultYaw;
         engine.camState.wantPitch = C.CAMERA.defaultPitch;
-        engine.camState.wantZoom = world.activeStation === 'kitchen' ? 0.96 : 1.0;
+        engine.camState.wantZoom = 1.0;
         engine.camState.wantX = world.activeStation === 'puzzle' ? C.STATIONS.puzzleX : world.activeStation === 'kitchen' ? C.STATIONS.kitchenX : C.STATIONS.bowlX;
-        engine.camState.wantZ = world.activeStation === 'puzzle' ? 0.35 : 0.2;
+        engine.camState.wantZ = world.activeStation === 'puzzle' ? CONFIG.PUZZLE_CAM_Z : 0.2;
       });
     }
     if (ui.cinemaSkip) ui.cinemaSkip.addEventListener('click', () => cutscenes.skip());
@@ -879,7 +1097,6 @@
     if (ui.toggleHaptics) ui.toggleHaptics.addEventListener('change', e => { BEM.Audio.CONFIG.HAPTICS_ENABLED = e.target.checked; });
     if (ui.toggleCinema) ui.toggleCinema.addEventListener('change', e => { C.CUTSCENES.enabled = e.target.checked; });
 
-    // Populate Mold & Sauce quick-pick sheets
     if (ui.moldSheet) {
       const box = ui.moldSheet.querySelector('.sheet-grid');
       C.MOLDS.forEach(m => {
@@ -904,7 +1121,6 @@
       });
     }
 
-    // Manual-only In-App GitHub Updater Button (Zero background traffic!)
     if (ui.btnUpdate) {
       ui.btnUpdate.addEventListener('click', async () => {
         ui.btnUpdate.disabled = true;
@@ -917,14 +1133,16 @@
       });
     }
 
-    /* ---------- Local Offline Persistence ---------- */
     function saveProgress() {
       try {
         localStorage.setItem(C.SAVE_KEY, JSON.stringify({
           boardNum: world.boardNum,
           boardSizeMode: world.boardSizeMode,
           stats: world.stats,
-          containerItems: world.containerItems.slice(-16)
+          toolGrime: world.toolGrime,
+          containerItems: world.containerItems.slice(-16).map(it => ({
+            cells: it.cells, colorIdx: it.colorIdx, isCut: it.isCut, traumaLevel: it.traumaLevel || 0
+          }))
         }));
       } catch (e) {}
     }
@@ -937,6 +1155,7 @@
         if (d.boardNum) world.boardNum = d.boardNum;
         if (d.boardSizeMode) world.boardSizeMode = d.boardSizeMode;
         if (d.stats) Object.assign(world.stats, d.stats);
+        if (d.toolGrime) Object.assign(world.toolGrime, d.toolGrime);
         if (Array.isArray(d.containerItems)) {
           world.containerItems = d.containerItems;
           engine.syncContainerVisual(world.containerItems);
@@ -945,18 +1164,40 @@
     }
 
     /* ---------- Main 60 FPS Simulation & Render Loop ---------- */
-    function stepFrame(dt) {
+    let hudPulseTimer = 0;
+    function stepFrame(dt, skipRender = false) {
       const timeScale = cutscenes.update(dt);
       const sdt = dt * timeScale;
-      world.time += sdt;
 
-      // Animate puzzle pieces (chute fall, breath bob, conveyor ride, living faces)
+      // Module 8.3: Hold-to-Squeeze detection while holding finger still on a Kitchen block!
+      if (ptr.dragKitchen && world.activeStation === 'kitchen' && world.activeTool === 'hand') {
+        const holdDur = world.time - ptr.downTime;
+        if (!ptr.holdingSqueeze && ptr.movedPx <= 16 && holdDur >= C.DEFORM.squeezeHoldSec) {
+          ptr.holdingSqueeze = true;
+          BEM.Audio.SFX.startSqueezeWhimper('kitchen', ptr.dragKitchen.traumaLevel || 0);
+        }
+        if (ptr.holdingSqueeze) {
+          loops.stepHoldSqueeze(ptr.dragKitchen, sdt, holdDur);
+        }
+      }
+
+      // Resolve loose Puzzle Board staging collisions so ZERO blocks ever clip the wooden frame!
+      BEM.Physics3D.resolvePuzzleStagingCollisions(
+        world.puzzlePieces,
+        ptr.dragPiece,
+        trayOuterHalf,
+        engine.state.trayCellSize,
+        engine.state.containerX
+      );
+
+      // Animate puzzle pieces (chute fall, trauma micro-tremor even when slotted!, breath, UV-locked face!)
+      const ptrW = world.pointerWorld;
       for (let i = world.puzzlePieces.length - 1; i >= 0; i--) {
         const p = world.puzzlePieces[i];
         if (p.inContainer || p.gone) continue;
         if (p.onConveyor) {
           p.wx += BEM.Loops.CONFIG.CONVEYOR_SPEED * sdt;
-          if (p.wx > 4.2) {
+          if (p.wx > 3.6) {
             tossPieceIntoContainer(p);
             continue;
           }
@@ -965,21 +1206,51 @@
           const targetY = p.onConveyor ? 0.24 : C.BOARD.surfY;
           p.wy += (targetY - p.wy) * Math.min(1, sdt * 10);
         }
-        const breath = 1 + Math.sin(world.time * 3.1 + p.id * 1.3) * 0.025;
+
+        const tLvl = p.traumaLevel || 0;
+        const isRattled = tLvl >= C.TRAUMA.rattledMin && tLvl < C.TRAUMA.dissociatedMin;
+        const isTraumatized = tLvl >= C.TRAUMA.traumatizedMin && tLvl < C.TRAUMA.dissociatedMin;
+        const isDissociated = tLvl >= C.TRAUMA.dissociatedMin;
+
+        // Module 8.4: Persistent sinusoidal micro-tremor jitter EVEN WHILE SLOTTED ON PUZZLE TRAY!
+        const tremAmp = isTraumatized ? 0.028 : 0;
+        p._tremorX = tremAmp ? Math.sin(world.time * 44 + p.id * 2.7) * tremAmp : 0;
+        p._tremorZ = tremAmp ? Math.cos(world.time * 52 + p.id * 1.9) * tremAmp : 0;
+
+        // Cursor-tracking gaze (dissociated stares off; rattled/unscathed/severed eyes track cursor!)
+        let lookX = Math.sin(world.time + p.id) * 0.35;
+        let lookY = 0;
+        if (world.activeStation === 'puzzle' && ptrW.active && !isDissociated) {
+          const gdx = ptrW.x - p.wx, gdz = ptrW.z - p.wz;
+          const gd = Math.hypot(gdx, gdz) || 1;
+          lookX = Math.max(-1, Math.min(1, gdx / Math.max(1.2, gd)));
+          lookY = Math.max(-1, Math.min(1, gdz / Math.max(1.2, gd)));
+        }
+
+        const breathFreq = isDissociated ? 1.2 : isRattled ? 6.0 : 3.1;
+        const breathAmp = isDissociated ? 0.008 : isRattled ? 0.038 : 0.024;
+        const breath = 1 + Math.sin(world.time * breathFreq + p.id * 1.3) * breathAmp;
+
         if (p.vis && p.vis.group) {
-          p.vis.group.position.set(p.wx, p.wy, p.wz);
+          p.vis.group.position.set(p.wx + p._tremorX, p.wy, p.wz + p._tremorZ);
           p.vis.group.scale.set(p.scale, p.scale * breath, p.scale);
           if (p.vis.shadow) {
             p.vis.shadow.position.set(p.wx, 0.015, p.wz);
             p.vis.shadow.scale.setScalar(p.scale * Math.max(0.55, 1 - p.wy * 0.14));
           }
-          const blink = Math.sin(world.time * 2.2 + p.id * 2.3) > 0.965;
-          engine.updatePieceFace(p.vis, p.mood, blink, Math.sin(world.time + p.id) * 0.35, 0, p.bandaged);
         }
+        const blink = Math.sin(world.time * 2.2 + p.id * 2.3) > 0.965;
+        engine.updatePieceTopCap(p, { time: world.time, blink, lookX, lookY });
       }
 
       loops.update(dt, timeScale);
-      engine.stepAndRender(dt, world);
+      engine.stepAndRender(dt, world, skipRender);
+
+      hudPulseTimer += dt;
+      if (hudPulseTimer >= 0.25) {
+        hudPulseTimer = 0;
+        syncGrinderPill();
+      }
     }
 
     let lastTs = performance.now();
@@ -990,7 +1261,6 @@
       requestAnimationFrame(rafLoop);
     }
 
-    // Boot offline service worker safely (local assets only, zero remote calls)
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && location.protocol === 'https:') {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
@@ -999,49 +1269,89 @@
     startBoard(world.boardNum, world.boardSizeMode, true);
     requestAnimationFrame(rafLoop);
 
-    // Optional deterministic URL inspection hook (zero external network impact)
+    // Deterministic URL inspection presets for visual verification in Obscura
     try {
       const sp = new URLSearchParams(location.search);
       const demo = sp.get('inspect');
       if (demo === 'puzzle') {
         cutscenes.skip();
+        // Snap 1 piece cleanly onto tray to prove zero frame clipping!
+        const first = world.puzzlePieces[0];
+        if (first && pieceFits(first, 0, 0)) {
+          first.gridPos = { x: 0, y: 0 };
+          const pos = gridToWorld(0, 0, first.w, first.h);
+          first.wx = pos.x; first.wz = pos.z; first.scale = 1.0; first.mood = 'proud';
+        }
         stepFrame(0.05);
+      } else if (demo === 'bisect') {
+        // Visually demonstrate Module 7 (1:1 Face Bisection + Faceless Offcut) & Module 6.4 (Tray Stains) on Puzzle Board!
+        cutscenes.skip();
+        C.CUTSCENES.enabled = false;
+        world.activeTool = 'scissors';
+        // Pick a wide 2x2 or 3x2 piece so slicing dead center splits left & right eyes dramatically!
+        const multi = world.puzzlePieces.find(p => p.w >= 2 && p.h >= 2) || world.puzzlePieces.find(p => p.w >= 2 || p.h >= 2);
+        if (multi) {
+          tryCutPuzzlePieceBySwipe(multi.wx, multi.wz - 1.2, multi.wx, multi.wz + 1.2);
+          const halves = world.puzzlePieces.filter(p => p.originId === multi.originId && !p.inContainer);
+          if (halves[0] && pieceFits(halves[0], 0, 0)) {
+            halves[0].gridPos = { x: 0, y: 0 };
+            const pos0 = gridToWorld(0, 0, halves[0].w, halves[0].h);
+            halves[0].wx = pos0.x; halves[0].wz = pos0.z; halves[0].scale = 1.0;
+            world.addTrayStain(pos0.x, pos0.z, C.PALETTE[halves[0].colorIdx % C.PALETTE.length], 0.38, 0.9);
+          }
+          if (halves[1] && pieceFits(halves[1], 2, 2)) {
+            halves[1].gridPos = { x: 2, y: 2 };
+            const pos1 = gridToWorld(2, 2, halves[1].w, halves[1].h);
+            halves[1].wx = pos1.x; halves[1].wz = pos1.z; halves[1].scale = 1.0;
+            world.addTrayStain(pos1.x, pos1.z, C.PALETTE[halves[1].colorIdx % C.PALETTE.length], 0.38, 0.9);
+          }
+        }
+        for (let i = 0; i < 6; i++) stepFrame(1 / 30, i < 5);
       } else if (demo === 'kitchen') {
         cutscenes.skip();
-        const loose = world.puzzlePieces.filter(q => !q.inContainer).slice(0, 3);
-        loose.forEach(q => tossPieceIntoContainer(q));
+        C.CUTSCENES.enabled = false;
+        world.puzzlePieces.filter(q => !q.inContainer).slice(0, 4).forEach(q => tossPieceIntoContainer(q));
         loops.slideToKitchen();
-        cutscenes.skip();
-        for (let i = 0; i < 25; i++) stepFrame(1 / 30);
-        const kx = C.STATIONS.kitchenX;
-        loops.sliceKitchenAlongLine(kx - 2.6, -1.5, kx + 2.6, 1.5, 'knife');
-        if (world.kitchenPieces[0]) loops.applyPointTool('hammer', world.kitchenPieces[0].body.x, world.kitchenPieces[0].body.z);
-        if (world.kitchenPieces[1]) loops.applyPointTool('screwdriver', world.kitchenPieces[1].body.x, world.kitchenPieces[1].body.z);
-        if (world.kitchenPieces[2]) loops.applyPointTool('mincer', world.kitchenPieces[2].body.x, world.kitchenPieces[2].body.z);
-        for (let i = 0; i < 18; i++) stepFrame(1 / 30);
+        for (let i = 0; i < 15; i++) stepFrame(1 / 30, true);
+        // Slice #0 right through its face!
+        if (world.kitchenPieces[0]) {
+          const p0 = world.kitchenPieces[0];
+          loops.sliceKitchenAlongLine(p0.body.x, p0.body.z - 1.5, p0.body.x, p0.body.z + 1.5, 'scissors');
+        }
+        // Tenderize #1 with waffle dents & sub-surface bruises!
+        if (world.kitchenPieces[1]) {
+          const p1 = world.kitchenPieces[1];
+          loops.applyTenderizerHit(p1, p1.body.x, p1.body.z, 'tenderizer');
+        }
+        // Aborted score line on #2!
+        if (world.kitchenPieces[2]) {
+          const p2 = world.kitchenPieces[2];
+          loops.sliceKitchenAlongLine(p2.body.x - 0.12, p2.body.z, p2.body.x + 0.12, p2.body.z + 0.14, 'knife');
+        }
+        // Feed #3 into the Auto-Grinding Meat Grinder!
+        if (world.kitchenPieces[3]) {
+          loops.feedMeatGrinder(world.kitchenPieces[3]);
+        }
+        for (let i = 0; i < 45; i++) stepFrame(1 / 30, true);
         engine.camState.targetX = engine.camState.wantX;
         engine.camState.targetZ = engine.camState.wantZ;
         engine.camState.zoom = engine.camState.wantZoom;
-        stepFrame(1 / 30);
-      } else if (demo === 'bowl') {
+        stepFrame(1 / 30, false);
+      } else if (demo === 'grinder-occluded') {
         cutscenes.skip();
-        world.puzzlePieces.slice(0, 3).forEach(q => tossPieceIntoContainer(q));
-        loops.openFidgetBowl();
-        loops.shakeFidgetBowl();
+        C.CUTSCENES.enabled = false;
+        world.puzzlePieces.filter(q => !q.inContainer).slice(0, 2).forEach(q => tossPieceIntoContainer(q));
+        loops.slideToKitchen();
+        if (world.kitchenPieces[0]) loops.feedMeatGrinder(world.kitchenPieces[0]);
+        loops.slideToPuzzle();
+        for (let i = 0; i < 75; i++) stepFrame(1 / 30, true);
         engine.camState.targetX = engine.camState.wantX;
         engine.camState.targetZ = engine.camState.wantZ;
-        engine.camState.zoom = engine.camState.wantZoom;
-        for (let i = 0; i < 20; i++) stepFrame(1 / 30);
-      } else if (demo === 'modal') {
-        cutscenes.skip();
-        if (world.puzzlePieces[0]) tossPieceIntoContainer(world.puzzlePieces[0]);
-        renderLoopsModalList();
-        if (ui.modal) ui.modal.classList.add('open');
-        stepFrame(1 / 30);
+        stepFrame(1 / 30, false);
       }
     } catch (e) { console.error('inspect error:', e); }
 
-    // Deterministic verification hooks (GEMINI.md Part 9.3)
+    // Deterministic verification hooks (GEMINI.md Part 9.3 + Modules 6-8)
     global.__bem = {
       state: () => ({
         webglOk: engine.webglOk,
@@ -1050,20 +1360,30 @@
         boardNum: world.boardNum,
         trayN: world.trayN,
         tool: world.activeTool,
+        bluntFlatMode: world.bluntFlatMode,
         orbitMode: world.orbitMode,
         puzzleCount: world.puzzlePieces.filter(p => !p.inContainer).length,
         containerCount: world.containerItems.length,
         kitchenCount: world.kitchenPieces.length,
-        diceCount: engine.state.diceCubes.length,
-        eyesCount: engine.state.looseEyes.length,
+        diceCount: world.kitchenDiceCubes.length,
+        eyesCount: world.kitchenLooseEyes.length,
         bowlCount: world.bowlItems.length,
-        mosaics: world.stats.mosaics,
+        puddlesCount: world.kitchenPuddles.length,
+        trayStainsCount: world.trayStains.length,
+        toolGrime: world.toolGrime,
+        grinder: {
+          active: !!world.grinder.activeJob,
+          progress: world.grinder.activeJob ? +world.grinder.activeJob.progress.toFixed(3) : 0,
+          ribbons: world.grinder.ribbons.length,
+          totalGround: world.grinder.totalGround
+        },
+        audioBus: BEM.Audio.getBusState(),
         cutscene: cutscenes.isPlaying() ? cutscenes.current().id : null,
         preconditions: loops.checkPreconditions()
       }),
       seek(sec) {
         const steps = Math.max(1, Math.round(sec * 30));
-        for (let i = 0; i < steps; i++) stepFrame(1 / 30);
+        for (let i = 0; i < steps; i++) stepFrame(1 / 30, i < steps - 1);
       },
       skipCutscene: () => cutscenes.skip(),
       setTool: id => { world.activeTool = id; syncHUD(); },
@@ -1074,6 +1394,8 @@
       },
       slideToKitchen: () => loops.slideToKitchen(),
       slideToPuzzle: () => loops.slideToPuzzle(),
+      feedGrinder: () => loops.feedMeatGrinder(),
+      sendKitchenToTray: () => loops.sendKitchenPieceToTray(),
       openBowl: () => loops.openFidgetBowl(),
       sliceCenter: (toolId = 'knife') => {
         const kx = C.STATIONS.kitchenX;

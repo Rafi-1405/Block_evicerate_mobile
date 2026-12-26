@@ -1,5 +1,6 @@
-/* Block Eviscerate Mobile — Tactile Phone-First UI
- * Warm sunlit ceramic & butcher-block palette, 44px+ touch targets, safe areas.
+/* Block Eviscerate Mobile — Tactile Phone-First UI (v1.1.0)
+ * Warm sunlit ceramic & butcher-block palette, Android/iOS safe-area inset handling,
+ * 42px+ touch targets, tabular numbers, blade grime drips & wall-occluded grinder indicator.
  */
 :root {
   --ink: #342318;
@@ -11,6 +12,8 @@
   --accent-dark: #c93a24;
   --ok: #29b36b;
   --warn: #e0821d;
+  --safe-top: 0px;
+  --safe-bottom: 0px;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--ink);
 }
@@ -51,59 +54,66 @@ html, body {
 
 /* Cleanly hide gameplay HUD during full theatrical cutscenes */
 body.in-cinema .hud-top,
-body.in-cinema .station-actions,
 body.in-cinema .tool-dock-wrap {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.24s ease;
 }
 
-.hud-top, .station-actions, .tool-dock-wrap {
+.hud-top, .tool-dock-wrap {
   transition: opacity 0.24s ease;
 }
 
-/* Top HUD */
+/* Top HUD (respects notch & Android status bar insets cleanly) */
 .hud-top {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
   z-index: 10;
-  padding: 10px 12px 6px;
+  padding: calc(8px + max(env(safe-area-inset-top, 0px), var(--safe-top, 0px))) 10px 4px;
   pointer-events: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .hud-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
+}
+
+.hud-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
 }
 
-.brand-chip, .cam-controls, .size-bar {
+.brand-chip, .cam-controls, .size-bar, .grinder-pill {
   pointer-events: auto;
 }
 
 .brand-chip {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
-  min-height: 44px;
+  gap: 7px;
+  padding: 6px 12px;
+  min-height: 40px;
   border-radius: 999px;
   background: rgba(255, 250, 241, 0.94);
   border: 2px solid var(--border);
-  box-shadow: 0 3px 0 rgba(130, 88, 44, 0.22);
+  box-shadow: 0 2px 0 rgba(130, 88, 44, 0.22);
   font-weight: 800;
-  font-size: 14px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 .brand-dot {
-  width: 11px;
-  height: 11px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 0 3px rgba(255, 98, 70, 0.25);
@@ -111,31 +121,32 @@ body.in-cinema .tool-dock-wrap {
 
 .cam-controls {
   display: flex;
-  gap: 6px;
+  gap: 5px;
 }
 
 .pill-btn {
-  min-height: 44px;
-  padding: 0 13px;
-  border-radius: 14px;
+  min-height: 40px;
+  padding: 0 11px;
+  border-radius: 13px;
   border: 2px solid var(--border);
   background: rgba(255, 250, 241, 0.95);
   color: var(--ink);
   font-weight: 800;
-  font-size: 13px;
-  box-shadow: 0 3px 0 rgba(130, 88, 44, 0.22);
+  font-size: 12px;
+  box-shadow: 0 2px 0 rgba(130, 88, 44, 0.22);
   cursor: pointer;
   touch-action: manipulation;
+  transition: transform 0.14s cubic-bezier(.22, 1, .36, 1);
 }
 
 .pill-btn.icon-only {
-  width: 44px;
+  width: 40px;
   padding: 0;
-  font-size: 17px;
+  font-size: 16px;
 }
 
 .pill-btn:active {
-  transform: translateY(2px);
+  transform: scale(0.95) translateY(1px);
   box-shadow: 0 1px 0 rgba(130, 88, 44, 0.22);
 }
 
@@ -147,25 +158,25 @@ body.in-cinema .tool-dock-wrap {
 
 .size-bar {
   display: flex;
-  gap: 5px;
-  align-self: flex-start;
-  background: rgba(255, 250, 241, 0.9);
-  padding: 4px;
-  border-radius: 14px;
+  gap: 4px;
+  background: rgba(255, 250, 241, 0.92);
+  padding: 3px;
+  border-radius: 13px;
   border: 1.5px solid var(--border);
 }
 
 .size-bar button {
-  min-width: 44px;
-  min-height: 36px;
-  padding: 0 10px;
+  min-width: 40px;
+  min-height: 32px;
+  padding: 0 9px;
   white-space: nowrap;
   border: none;
-  border-radius: 10px;
+  border-radius: 9px;
   background: transparent;
   color: var(--ink-soft);
   font-weight: 800;
-  font-size: 13px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 
@@ -174,19 +185,48 @@ body.in-cinema .tool-dock-wrap {
   color: #fff;
 }
 
+/* Diegetic Wall-Occluded Meat Grinder Pill (Module 6.2 & 6.3) */
+.grinder-pill {
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  border: 1.5px solid #495766;
+  box-shadow: 0 2px 6px rgba(24, 15, 10, 0.16);
+}
+
+.grinder-pill.occluded {
+  background: rgba(45, 54, 66, 0.92);
+  color: #d7e5f2;
+  animation: pulseWall 1.4s ease-in-out infinite;
+}
+
+.grinder-pill.live {
+  background: #1f8a52;
+  border-color: #14633a;
+  color: #fff;
+}
+
+@keyframes pulseWall {
+  0%, 100% { opacity: 0.86; }
+  50% { opacity: 1.0; }
+}
+
 /* Toast Banner */
 .toast-banner {
   position: absolute;
-  top: 72px;
+  top: calc(96px + max(env(safe-area-inset-top, 0px), var(--safe-top, 0px)));
   left: 50%;
-  transform: translate(-50%, -14px);
+  transform: translate(-50%, -12px);
   z-index: 25;
   max-width: min(92vw, 420px);
-  padding: 10px 16px;
+  padding: 9px 15px;
   border-radius: 14px;
   background: rgba(42, 27, 18, 0.93);
   color: #fff;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   text-align: center;
   opacity: 0;
@@ -202,32 +242,47 @@ body.in-cinema .tool-dock-wrap {
 .toast-banner.tone-ok { background: #1d7f4d; }
 .toast-banner.tone-warn { background: #b85314; }
 
-/* Station Action Buttons (anchored inside bottom dock above tools!) */
+/* Bottom Tool Dock (explicit safe-bottom protects against Android 3-button nav bar!) */
+.tool-dock-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 14;
+  padding: 7px 10px calc(10px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));
+  background: linear-gradient(180deg, rgba(255, 247, 234, 0.92), rgba(248, 233, 210, 0.99));
+  border-top: 2px solid var(--border);
+  box-shadow: 0 -4px 16px rgba(68, 40, 14, 0.08);
+}
+
+/* Station Action Buttons stacked cleanly above Tool Dock */
 .station-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 7px;
-  margin-bottom: 8px;
+  gap: 6px;
+  margin-bottom: 7px;
 }
 
 .act-btn {
   pointer-events: auto;
-  min-height: 44px;
-  padding: 0 14px;
-  border-radius: 14px;
+  min-height: 38px;
+  padding: 0 11px;
+  border-radius: 12px;
   border: 2px solid var(--border);
-  background: rgba(255, 250, 241, 0.96);
+  background: rgba(255, 250, 241, 0.97);
   color: var(--ink);
   font-weight: 800;
-  font-size: 13px;
-  box-shadow: 0 3px 0 rgba(120, 80, 38, 0.24);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 0 rgba(120, 80, 38, 0.22);
   cursor: pointer;
   touch-action: manipulation;
+  transition: transform 0.14s cubic-bezier(.22, 1, .36, 1);
 }
 
 .act-btn:active {
-  transform: translateY(2px);
+  transform: scale(0.96) translateY(1px);
   box-shadow: none;
 }
 
@@ -244,59 +299,66 @@ body.in-cinema .tool-dock-wrap {
   color: #84705e;
 }
 
+.act-btn.act-grind { background: #dce6ef; border-color: #6b7d8f; color: #243240; }
 .act-btn.act-diner { background: #ffe494; border-color: #cf9c26; }
 .act-btn.act-press { background: #ffd4cc; border-color: #c85240; }
 .act-btn.act-mercy { background: #c8f7df; border-color: #2f9c68; }
 .act-btn.act-shake { background: #c7ebff; border-color: #3689b8; }
 
-/* Bottom Tool Dock */
-.tool-dock-wrap {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 14;
-  padding: 8px 10px 10px;
-  background: linear-gradient(180deg, rgba(255, 247, 234, 0.9), rgba(248, 233, 210, 0.98));
-  border-top: 2px solid var(--border);
-}
-
 .tool-dock {
   display: flex;
-  gap: 8px;
+  gap: 7px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding-bottom: 2px;
+  padding: 3px 4px 2px;
   justify-content: safe center;
 }
 
 .tool-dock::-webkit-scrollbar { display: none; }
 
 .tool-pill {
+  position: relative;
   flex: 0 0 auto;
-  min-width: 74px;
-  min-height: 62px;
-  padding: 6px 10px;
-  border-radius: 16px;
+  min-width: 72px;
+  min-height: 56px;
+  padding: 5px 9px;
+  border-radius: 14px;
   border: 2px solid var(--border);
   background: #fff;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  box-shadow: 0 3px 0 rgba(130, 88, 44, 0.2);
+  gap: 1px;
+  box-shadow: 0 2px 0 rgba(130, 88, 44, 0.2);
   cursor: pointer;
+  transition: transform 0.14s cubic-bezier(.22, 1, .36, 1);
 }
 
-.tool-pill .t-ico { font-size: 20px; line-height: 1; }
-.tool-pill .t-name { font-size: 11px; font-weight: 800; color: var(--ink); white-space: nowrap; }
-.tool-pill .t-gest { font-size: 9px; font-weight: 700; text-transform: uppercase; color: var(--ink-soft); letter-spacing: 0.04em; }
+.tool-pill:active {
+  transform: scale(0.95);
+}
+
+/* Module 6.1: Persistent Chroma-Juice Blade Grime Drip Indicator on Soiled Tools */
+.tool-pill .t-grime {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50% 50% 50% 15%;
+  transform: rotate(-45deg);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+}
+
+.tool-pill .t-ico { font-size: 19px; line-height: 1; }
+.tool-pill .t-name { font-size: 10.5px; font-weight: 800; color: var(--ink); white-space: nowrap; }
+.tool-pill .t-gest { font-size: 8.5px; font-weight: 700; text-transform: uppercase; color: var(--ink-soft); letter-spacing: 0.04em; }
 
 .tool-pill.active {
   background: var(--accent);
   border-color: var(--accent-dark);
-  transform: translateY(-3px);
+  transform: translateY(-2px);
 }
 
 .tool-pill.active .t-name,
@@ -313,7 +375,7 @@ body.in-cinema .tool-dock-wrap {
   display: none;
   align-items: flex-end;
   justify-content: center;
-  padding: 16px;
+  padding: 16px 16px calc(16px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));
 }
 
 .mini-sheet.open { display: flex; }
@@ -378,7 +440,7 @@ body.in-cinema .tool-dock-wrap {
 }
 
 .cinema-bar.top {
-  padding-top: 14px;
+  padding-top: calc(14px + max(env(safe-area-inset-top, 0px), var(--safe-top, 0px)));
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -386,7 +448,7 @@ body.in-cinema .tool-dock-wrap {
 }
 
 .cinema-bar.bottom {
-  padding-bottom: 18px;
+  padding-bottom: calc(18px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));
   text-align: center;
   transform: translateY(105%);
 }
@@ -438,7 +500,7 @@ body.in-cinema .tool-dock-wrap {
 
 .modal-card {
   width: min(100%, 460px);
-  max-height: 86dvh;
+  max-height: 84dvh;
   overflow-y: auto;
   background: var(--cream);
   border: 2px solid var(--border);
