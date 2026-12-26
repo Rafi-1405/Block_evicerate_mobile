@@ -1,0 +1,12 @@
+# Block Eviscerate Mobile — Offline Chatterbox Voice Pipeline (Windows 11 + NVIDIA CUDA)
+#
+# IMPORTANT (Windows 11 + NVIDIA GPU):
+# Install CUDA-enabled PyTorch FIRST before running `pip install -r requirements.txt`:
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124
+# (Use cu121 or cu118 if your NVIDIA driver targets an older CUDA toolkit.)
+
+chatterbox-tts>=0.1.1
+torch>=2.3.0
+torchaudio>=2.3.0
+soundfile>=0.12.1
+numpy>=1.26.0

@@ -46,6 +46,17 @@
     <!-- Toast Feedback -->
     <div id="toast-banner" class="toast-banner" role="status" aria-live="polite"></div>
 
+    <!-- Phase 3 Pick-First Close-Up Cutting Stage Prompt Bar -->
+    <div id="cut-stage-bar" class="cut-stage-bar" hidden>
+      <span id="cut-stage-text">Tap a block to pick it for cutting</span>
+      <button type="button" id="btn-cancel-cut" class="cut-cancel-btn">✕ Cancel</button>
+    </div>
+
+    <!-- Phase 3 Papa's Pizzeria Station Scene Switch Curtain -->
+    <div id="scene-curtain" class="scene-curtain" aria-hidden="true">
+      <span id="scene-curtain-label" class="scene-curtain-label"></span>
+    </div>
+
     <!-- Bottom Thumb-Friendly Dock (respects Android nav bar & iOS home indicator safe insets!) -->
     <footer class="tool-dock-wrap">
       <div class="station-actions" id="station-actions"></div>
@@ -85,7 +96,7 @@
         <div class="modal-head">
           <div>
             <h2>Block Eviscerate Mobile</h2>
-            <span class="ver-tag">v1.2.0 · PBR Dermis &amp; 4-Layer Wet Meat Engine</span>
+            <span class="ver-tag">v1.3.0 · Phase 2 + Phase 3 Immersive Overhaul</span>
           </div>
           <button type="button" id="btn-close-modal" class="close-btn" aria-label="Close">✕</button>
         </div>
@@ -117,16 +128,28 @@
     </div>
   </div>
 
-  <!-- 100% Local Offline Scripts (Zero CDN!) -->
+  <!-- 100% Local Offline Scripts (Zero CDN, Zero 404!) -->
   <script defer src="./vendor/three.min.js"></script>
   <script defer src="./js/config.js"></script>
+  <script defer src="./js/phase2Contract.js"></script>
+  <script defer src="./js/voicebankManifest.js"></script>
+  <script defer src="./js/voicebankData.js"></script>
   <script defer src="./js/worldstore.js"></script>
+  <script defer src="./js/permanenceP2.js"></script>
   <script defer src="./js/polycut.js"></script>
   <script defer src="./js/puzzle.js"></script>
   <script defer src="./js/matcap.js"></script>
+  <script defer src="./js/shadersVisceraP2.js"></script>
   <script defer src="./js/faces.js"></script>
+  <script defer src="./js/faceTraumaP2.js"></script>
+  <script defer src="./js/audioEngineP2.js"></script>
   <script defer src="./js/audio.js"></script>
   <script defer src="./js/physics3d.js"></script>
+  <script defer src="./js/toolsGridJuiceP2.js"></script>
+  <script defer src="./js/limbsAnimP3.js"></script>
+  <script defer src="./js/cutStage3DModelsP3.js"></script>
+  <script defer src="./js/pickupDripP3.js"></script>
+  <script defer src="./js/sceneKitchenP3.js"></script>
   <script defer src="./js/engine3d.js"></script>
   <script defer src="./js/cutscenes.js"></script>
   <script defer src="./js/loops.js"></script>

@@ -416,7 +416,7 @@
     return mat;
   }
 
-  /* Create per-piece Living Dermis `outerSkinMat` (with dedicated skin-tenting uniform instance!) */
+  /* Create per-piece Living Dermis `outerSkinMat` (Phase 2 triplanar + dFdx/dFdy + capillary pulse + skin-tenting!) */
   function createPieceSkinMaterial(colorIdx) {
     if (typeof THREE === 'undefined') return null;
     const C = BEM.CONFIG;
@@ -433,7 +433,38 @@
       normalScale: new THREE.Vector2(P.skinNormalScale || 0.42, P.skinNormalScale || 0.42),
       roughnessMap: maps.roughnessMap
     });
+    if (BEM.ShadersVisceraP2 && BEM.ShadersVisceraP2.upgradeOuterSkinMaterial) {
+      BEM.ShadersVisceraP2.upgradeOuterSkinMaterial(mat, hex);
+      liveUniformMaterials.add(mat);
+      return mat;
+    }
     return attachOuterSkinShader(mat, hex, null);
+  }
+
+  /* Per-piece 4-Layer Wet Meat Cross-Section (allows per-piece wetness clearcoat decay 0.06 -> 0.52!) */
+  function createPieceExposedMeatMaterial(colorIdx, modeOverride) {
+    if (typeof THREE === 'undefined') return null;
+    const C = BEM.CONFIG;
+    const P = C.PBR_RENDER || {};
+    const mode = modeOverride || (BEM.Phase2Contract ? BEM.Phase2Contract.getMeatRenderMode() : (P.meatMode || 'chroma-meat'));
+    const cIdx = (colorIdx || 0) % C.PALETTE.length;
+    const hex = C.PALETTE[cIdx];
+    const maps = getSkinMicroMaps();
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color('#ffffff'),
+      roughness: P.meatRoughness !== undefined ? P.meatRoughness : 0.15,
+      metalness: 0.02,
+      clearcoat: P.meatClearcoat !== undefined ? P.meatClearcoat : 1.0,
+      clearcoatRoughness: P.meatClearcoatRoughness !== undefined ? P.meatClearcoatRoughness : 0.08,
+      normalMap: maps.normalMap,
+      normalScale: new THREE.Vector2(0.28, 0.28)
+    });
+    if (BEM.ShadersVisceraP2 && BEM.ShadersVisceraP2.upgradeExposedMeatMaterial) {
+      BEM.ShadersVisceraP2.upgradeExposedMeatMaterial(mat, hex, mode);
+      liveUniformMaterials.add(mat);
+      return mat;
+    }
+    return attachExposedMeatShader(mat, hex, mode);
   }
 
   /* Shared non-tenting Living Dermis PBR material (for InstancedMesh diced cubes, Container previews, Tower) */
@@ -453,23 +484,11 @@
     if (typeof THREE === 'undefined') return null;
     const C = BEM.CONFIG;
     const P = C.PBR_RENDER || {};
-    const mode = modeOverride || P.meatMode || 'chroma-meat';
+    const mode = modeOverride || (BEM.Phase2Contract ? BEM.Phase2Contract.getMeatRenderMode() : (P.meatMode || 'chroma-meat'));
     const cIdx = (colorIdx || 0) % C.PALETTE.length;
     const key = `${cIdx}|${mode}`;
     if (!exposedMeatCache.has(key)) {
-      const hex = C.PALETTE[cIdx];
-      const maps = getSkinMicroMaps();
-      const mat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color('#ffffff'),
-        roughness: P.meatRoughness !== undefined ? P.meatRoughness : 0.15,
-        metalness: 0.02,
-        clearcoat: P.meatClearcoat !== undefined ? P.meatClearcoat : 1.0,
-        clearcoatRoughness: P.meatClearcoatRoughness !== undefined ? P.meatClearcoatRoughness : 0.08,
-        normalMap: maps.normalMap,
-        normalScale: new THREE.Vector2(0.28, 0.28)
-      });
-      attachExposedMeatShader(mat, hex, mode);
-      exposedMeatCache.set(key, mat);
+      exposedMeatCache.set(key, createPieceExposedMeatMaterial(cIdx, mode));
     }
     return exposedMeatCache.get(key);
   }
@@ -498,11 +517,14 @@
     return sinewMatCache.get(key);
   }
 
-  /* Tick animated `uTime` across all active 4-layer wet meat shaders (oozing pores!) */
+  /* Tick animated `uTime` across all active Phase 2 skin & 4-layer wet meat shaders! */
   function stepShaderTime(timeSec) {
     for (const mat of liveUniformMaterials) {
-      if (mat.userData && mat.userData.meatUniforms) {
+      if (mat.userData && mat.userData.meatUniforms && mat.userData.meatUniforms.uTime) {
         mat.userData.meatUniforms.uTime.value = timeSec;
+      }
+      if (mat.userData && mat.userData.skinUniforms && mat.userData.skinUniforms.uTime) {
+        mat.userData.skinUniforms.uTime.value = timeSec;
       }
     }
   }
@@ -934,6 +956,7 @@
     CONFIG,
     getSkinMicroMaps,
     createPieceSkinMaterial,
+    createPieceExposedMeatMaterial,
     getSharedSkinMaterial,
     getExposedMeatMaterial,
     getSinewStrandMaterial,

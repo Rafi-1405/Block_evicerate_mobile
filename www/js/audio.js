@@ -29,6 +29,11 @@
     kitchen: { cutoffHz: 540,   q: 1.2, gain: 0.25, gainDb: -12.0, pan: 0.55, reverbSend: 0.32 }
   };
 
+  // Phase 2 Visceral AudioEngineP2 Bridge (subscribes to BEM.AudioBus with Chatterbox / Formant Fallback!)
+  const engineP2 = (BEM.AudioEngineP2 && BEM.AudioBus)
+    ? BEM.AudioEngineP2.createAudioEngine(BEM.AudioBus)
+    : null;
+
   // Live WebAudio nodes per room
   const buses = { puzzle: null, kitchen: null, ui: null };
   let squeezeOsc = null;
@@ -98,6 +103,10 @@
   }
 
   function ensureAudio() {
+    if (engineP2) {
+      engineP2.CONFIG && (engineP2.CONFIG.SOUND_ENABLED = CONFIG.SOUND_ENABLED);
+      if (CONFIG.SOUND_ENABLED) engineP2.unlock();
+    }
     if (!CONFIG.SOUND_ENABLED) return null;
     if (!ctx) {
       const AC = global.AudioContext || global.webkitAudioContext;
@@ -188,9 +197,11 @@
     // Kitchen sits to the RIGHT of Puzzle (+0.55); Puzzle sits to the LEFT of Kitchen (-0.55)
     applyTarget('puzzle', activeRoom === 'puzzle', -occ.occludedPan);
     applyTarget('kitchen', activeRoom === 'kitchen', +occ.occludedPan);
+    if (engineP2) engineP2.setActiveRoom(activeRoom);
   }
 
   function getBusState() {
+    if (engineP2) return engineP2.getBusState();
     return {
       activeRoom: busState.activeRoom,
       puzzle: { ...busState.puzzle },
@@ -501,6 +512,13 @@
     }
   };
 
-  BEM.Audio = { CONFIG, SFX, setActiveRoom, getBusState };
+  BEM.Audio = {
+    CONFIG,
+    SFX,
+    engineP2,
+    setActiveRoom,
+    getBusState,
+    getVoiceStats: () => (engineP2 ? engineP2.getVoiceStats() : null)
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = BEM.Audio;
 })(typeof window !== 'undefined' ? window : globalThis);

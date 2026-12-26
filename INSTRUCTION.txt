@@ -1,0 +1,17 @@
+# 1. Create venv and install PyTorch CUDA + Chatterbox dependencies
+python -m venv .venv_voice
+.\.venv_voice\Scripts\Activate.ps1
+pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124
+pip install -r tools\voice_pipeline\requirements.txt
+
+# 2. Place 6-10s target voices in tools\voice_pipeline\targets\ (cute.wav, heavy.wav, raspy.wav)
+#    Optional (VC mode): Place acted clips in tools\voice_pipeline\raw_acting\<CATEGORY>\*.wav
+
+# 3a. Generate via Real Acting Voice Conversion (Primary VC Mode)
+python tools\voice_pipeline\generate_voicebank.py --mode vc --device cuda
+
+# 3b. OR generate via Expressive Scripted TTS (42-line Batch Fallback Mode)
+python tools\voice_pipeline\generate_voicebank.py --mode tts --device cuda
+
+# 4. Pack mono 22050Hz MP3 + manifest + zero-CORS Base64 bundle for Android WebView
+python tools\voice_pipeline\pack_sprite.py --embed-base64

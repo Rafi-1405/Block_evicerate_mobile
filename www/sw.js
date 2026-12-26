@@ -2,7 +2,7 @@
  * Pre-caches all local app files on install and serves strictly from cache
  * during play so turning off internet never affects gameplay.
  */
-const CACHE_NAME = 'bem-offline-v1.2.0';
+const CACHE_NAME = 'bem-offline-v1.3.0';
 const LOCAL_ASSETS = [
   './',
   './index.html',
@@ -10,13 +10,25 @@ const LOCAL_ASSETS = [
   './css/app.css',
   './vendor/three.min.js',
   './js/config.js',
+  './js/phase2Contract.js',
+  './js/voicebankManifest.js',
+  './js/voicebankData.js',
   './js/worldstore.js',
+  './js/permanenceP2.js',
   './js/polycut.js',
   './js/puzzle.js',
   './js/matcap.js',
+  './js/shadersVisceraP2.js',
   './js/faces.js',
+  './js/faceTraumaP2.js',
+  './js/audioEngineP2.js',
   './js/audio.js',
   './js/physics3d.js',
+  './js/toolsGridJuiceP2.js',
+  './js/limbsAnimP3.js',
+  './js/cutStage3DModelsP3.js',
+  './js/pickupDripP3.js',
+  './js/sceneKitchenP3.js',
   './js/engine3d.js',
   './js/cutscenes.js',
   './js/loops.js',

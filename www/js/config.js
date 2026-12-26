@@ -1,4 +1,4 @@
-/* Block Eviscerate Mobile — Master Configuration (v1.2.0 Phase 1 PBR Overhaul)
+/* Block Eviscerate Mobile — Master Configuration (v1.3.0 Phase 2 + Phase 3 Immersive Overhaul)
  * Style note: Stylized Orthographic 3D (Three.js r128 PBR + Custom GLSL onBeforeCompile).
  * Living Dermis Skin (normal/roughness pores + SSS + real-time skin-tenting) +
  * 4-Layer Wet Meat Cross-Sections + Verlet 3D Sinew Bridges + End-Grain Shadowed Kitchen.
@@ -9,7 +9,7 @@
 
   const CONFIG = {
     APP_NAME: 'Block Eviscerate',
-    APP_VERSION: '1.2.0',
+    APP_VERSION: '1.3.0',
     GITHUB_REPO: 'Rafi-1405/Block_evicerate_mobile',
     SAVE_KEY: 'bem.state.v2',
 
@@ -106,11 +106,11 @@
       boardHalfD: 2.35,
       bowlRadius: 2.55,
       slamThreshold: 6.2,
-      maxParticles: 260,
-      maxDiceCubes: 160,
-      maxPuddles: 64,
+      maxParticles: 96,
+      maxDiceCubes: 64,
+      maxPuddles: 48,
       maxTrayStains: 42,
-      maxRibbons: 72
+      maxRibbons: 36
     },
 
     // Module 6: Auto-Grinding Meat Grinder & Wall-Occlusion Audio
@@ -126,12 +126,12 @@
 
     AUDIO_OCCLUSION: {
       activeCutoffHz: 20000,
-      occludedCutoffHz: 540,
+      occludedCutoffHz: 520,
       occludedQ: 1.2,
       activeGain: 1.0,
       occludedGain: 0.25,
-      occludedPan: 0.55,
-      occludedReverbSend: 0.32,
+      occludedPan: 0.58,
+      occludedReverbSend: 0.34,
       rampSec: 0.18
     },
 

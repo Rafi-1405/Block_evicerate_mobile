@@ -17,16 +17,27 @@ const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const www = path.join(root, 'www');
 
-// Load core pure-JS modules into globalThis.BEM
+// Load core pure-JS + Phase 2 modules into globalThis.BEM in exact index.html boot order
 const CONFIG = require(path.join(www, 'js', 'config.js'));
 const THREE = require(path.join(www, 'vendor', 'three.min.js'));
 globalThis.THREE = THREE;
+const Phase2Contract = require(path.join(www, 'js', 'phase2Contract.js'));
 const WorldStore = require(path.join(www, 'js', 'worldstore.js'));
+const PermanenceP2 = require(path.join(www, 'js', 'permanenceP2.js'));
 const PolyCut = require(path.join(www, 'js', 'polycut.js'));
-const PBR = require(path.join(www, 'js', 'matcap.js'));
 const Puzzle = require(path.join(www, 'js', 'puzzle.js'));
+const PBR = require(path.join(www, 'js', 'matcap.js'));
+const ShadersVisceraP2 = require(path.join(www, 'js', 'shadersVisceraP2.js'));
+const FaceTraumaP2 = require(path.join(www, 'js', 'faceTraumaP2.js'));
+const AudioEngineP2 = require(path.join(www, 'js', 'audioEngineP2.js'));
 const AudioMod = require(path.join(www, 'js', 'audio.js'));
 const Physics3D = require(path.join(www, 'js', 'physics3d.js'));
+const ToolsGridJuiceP2 = require(path.join(www, 'js', 'toolsGridJuiceP2.js'));
+const LimbsAnimP3 = require(path.join(www, 'js', 'limbsAnimP3.js'));
+const CutStage3DModelsP3 = require(path.join(www, 'js', 'cutStage3DModelsP3.js'));
+const PickupDripP3 = require(path.join(www, 'js', 'pickupDripP3.js'));
+const SceneKitchenP3 = require(path.join(www, 'js', 'sceneKitchenP3.js'));
+const FacesMod = require(path.join(www, 'js', 'faces.js'));
 const Updater = require(path.join(www, 'js', 'updater.js'));
 
 const results = {};
@@ -267,7 +278,8 @@ function validateCompiledPhysicalShader(mat, label) {
 
 const skinCompiled = validateCompiledPhysicalShader(outerSkinMat, 'outerSkinMat');
 assert.ok(skinCompiled.vExp.includes('uPullStrength') && skinCompiled.vExp.includes('vTentStretch'), 'Skin vertex shader includes real-time skin-tenting');
-assert.ok(skinCompiled.fExp.includes('stressPale') && skinCompiled.fExp.includes('sssGlow'), 'Skin fragment shader includes stress-whitening & SSS wrap lighting');
+assert.ok(skinCompiled.vExp.includes('uTraumaLevel') && skinCompiled.fExp.includes('dFdx'), 'Phase 2 skin shader includes GPU capillary pulse & analytical dFdx/dFdy normals');
+assert.ok(skinCompiled.fExp.includes('stressPale'), 'Skin fragment shader includes stress-whitening');
 
 const meatCompiled = validateCompiledPhysicalShader(exposedMeatMat, 'exposedMeatMat');
 validateCompiledPhysicalShader(rawMeatMat, 'rawMeatMat');
@@ -276,8 +288,11 @@ assert.ok(
   meatCompiled.fExp.includes('uEpidermisCol') &&
   meatCompiled.fExp.includes('uFasciaCol') &&
   meatCompiled.fExp.includes('bemWorley') &&
-  meatCompiled.fExp.includes('porePulse'),
-  'Meat fragment shader implements all 4 anatomical layers (epidermis lip, fascia band, Worley muscle/veins, pulsing pores)'
+  meatCompiled.fExp.includes('porePulse') &&
+  meatCompiled.fExp.includes('bemCavityAO') &&
+  meatCompiled.fExp.includes('dFdx') &&
+  meatCompiled.fExp.includes('uWetness'),
+  'Phase 2 meat shader implements all 4 anatomical layers + triplanar + POM cavity AO + dFdx/dFdy + live wetness decay'
 );
 
 // Verify multi-octave jagged cut contours (steps >= 6, non-collinear organic points!)
@@ -336,7 +351,170 @@ function sumDir(d) {
   }
 }
 sumDir(www);
+// 10. PHASE 2 FULL OVERHAUL INTEGRATION CHECKS
+const p2Store = PermanenceP2.enhanceWorldStore(WorldStore.createWorldStateStore(CONFIG));
+const gridLayout = ToolsGridJuiceP2.createKitchenGridLayout({ kitchenX: CONFIG.STATIONS.kitchenX });
+const gridScales = {};
+for (const n of [2, 6, 12, 18]) {
+  const layout = gridLayout.computeSlots(n, CONFIG.STATIONS.kitchenX);
+  assert.equal(layout.slots.length, n);
+  gridScales[n] = +layout.targetScale.toFixed(3);
+  for (let i = 0; i < layout.slots.length; i++) {
+    const s = layout.slots[i];
+    assert.ok(s.slotX >= layout.bounds.minX && s.slotX <= layout.bounds.maxX, `Grid slotX within bounds for N=${n}`);
+    assert.ok(s.slotZ >= layout.bounds.minZ && s.slotZ <= layout.bounds.maxZ, `Grid slotZ within bounds for N=${n}`);
+    for (let j = i + 1; j < layout.slots.length; j++) {
+      const d = Math.hypot(s.slotX - layout.slots[j].slotX, s.slotZ - layout.slots[j].slotZ);
+      assert.ok(d > 0.25, `Zero overlap in KitchenGridLayout for N=${n}`);
+    }
+  }
+}
+assert.ok(gridScales[2] > gridScales[6] && gridScales[6] > gridScales[12] && gridScales[12] > gridScales[18], 'KitchenGridLayout smoothly shrinks scale as N grows');
+
+// Single-draw-call GPU Instanced Viscera
+const viscera = ShadersVisceraP2.createInstancedVisceraSystem(new THREE.Scene(), { maxCount: 240 });
+let visceraLanded = 0;
+viscera.burst(CONFIG.STATIONS.kitchenX, 0.5, 0, 2, 24, { speedMult: 1.5, room: 'kitchen' });
+for (let i = 0; i < 60; i++) viscera.update(1 / 30, { onLand: () => visceraLanded++ });
+assert.equal(viscera.getStats().drawCalls, 1, 'Instanced viscera must be strictly 1 draw call');
+assert.ok(visceraLanded > 0, 'Instanced viscera lands and stamps decals');
+
+// Exact Face-Bisection Mouth Split & Anti-Mitosis + FFD/PBD Soft-Body
+const exactLeft = FaceTraumaP2.bisectFaceRigExact(parentRig, leftRec.poly, leftRec.centroid, midCut.cuts);
+const exactRight = FaceTraumaP2.bisectFaceRigExact(parentRig, rightRec.poly, rightRec.centroid, midCut.cuts);
+assert.equal(exactLeft.isMouthBisected, true, 'Center vertical slice bisects mouth on left half');
+assert.equal(exactRight.isMouthBisected, true, 'Center vertical slice bisects mouth on right half');
+assert.equal(FaceTraumaP2.verifyAntiMitosisPair(parentRig, exactLeft, exactRight).ok, true, 'Anti-Mitosis holds');
+
+// AudioEngineP2 graceful formant fallback + choke-cut + faceless suppression + wall occlusion
+const voiceBefore = AudioMod.getVoiceStats();
+assert.equal(voiceBefore.mode, 'formant-fallback', 'AudioEngineP2 gracefully falls back to formant synth without baked sprite');
+Phase2Contract.AudioBus.emit('VOCAL_DREAD', { blockId: 901, room: 'kitchen', hasMouth: true, blockMass: 1.2 });
+Phase2Contract.AudioBus.emit('VOCAL_SEVERED_GASP', { blockId: 901, room: 'kitchen', hasMouth: true, interrupt: true, blockMass: 0.4 });
+Phase2Contract.AudioBus.emit('VOCAL_SNIP_PAIN', { blockId: 902, room: 'kitchen', hasMouth: false, blockMass: 0.3 });
+const voiceAfter = AudioMod.getVoiceStats();
+assert.ok(voiceAfter.chokeCuts >= 1, 'Mid-word severance choke-cut triggered');
+assert.ok(voiceAfter.suppressedFaceless >= 1, 'Faceless offcut speech strictly suppressed');
+
+// Wetness clearcoat decay check (0.06 -> 0.52)
+const testWetPiece = { wetnessTimer: 12.0, traumaLevel: 0.7, vis: { skinMat: outerSkinMat, meatMat: exposedMeatMat } };
+ShadersVisceraP2.syncPieceShaderUniforms(testWetPiece, 1.0);
+const wetRough = exposedMeatMat.clearcoatRoughness;
+testWetPiece.wetnessTimer = 0.0;
+ShadersVisceraP2.syncPieceShaderUniforms(testWetPiece, 13.0);
+const dryRough = exposedMeatMat.clearcoatRoughness;
+assert.ok(Math.abs(wetRough - 0.06) < 0.01 && Math.abs(dryRough - 0.52) < 0.01, `Clearcoat roughness decays 0.06 -> 0.52 (got ${wetRough} -> ${dryRough})`);
+
+results.phase2_Integration = {
+  gridScales,
+  visceraDrawCalls: viscera.getStats().drawCalls,
+  visceraLanded,
+  voiceMode: voiceAfter.mode,
+  chokeCuts: voiceAfter.chokeCuts,
+  suppressedFaceless: voiceAfter.suppressedFaceless,
+  clearcoatDecay: `${wetRough.toFixed(2)} -> ${dryRough.toFixed(2)}`,
+  p2StoreEnhanced: !!p2Store.stepHeadlessContinuity
+};
+
+// 11. PHASE 3 IMMERSIVE & FRAMERATE ARCHITECTURE CHECKS
+// 11a. Limbs, Run-In Entrance, Tired Gasp & Cutting Twitches
+const p3Piece = {
+  id: 501, poly: sqPoly, deformedPoly: sqPoly, colorIdx: 4,
+  homeX: 0, homeZ: 3.1, wx: 0, wy: 0.14, wz: 3.1, scale: 0.5,
+  faceRig: PolyCut.createFaceRig(sqPoly)
+};
+const limbs3D = LimbsAnimP3.buildLimbsGroup3D(p3Piece, CONFIG.PALETTE[4]);
+assert.ok(limbs3D && limbs3D.isGroup && limbs3D.children.length >= 4, '3D articulated arms & legs built');
+LimbsAnimP3.initPieceEntrance(p3Piece, 0, 4);
+assert.equal(p3Piece.animState.phase, 'running', 'New block starts in running entrance phase');
+let p3Dust = 0;
+for (let i = 0; i < 60; i++) LimbsAnimP3.stepPieceAnimation(p3Piece, 1 / 30, i / 30, { onDustPuff: () => p3Dust++ });
+assert.ok(p3Dust > 0, 'Running block emits dust puffs');
+assert.ok(p3Piece.animState.phase === 'tired' || p3Piece.animState.phase === 'idle', 'Block arrives into tired gasp / idle');
+const cutLimbPose = LimbsAnimP3.stepPieceAnimation(p3Piece, 1 / 30, 2.0, { cutStageRole: 'target_cutting', cutProgress: 0.6 });
+assert.ok(cutLimbPose.armLClutch > 0.3 || cutLimbPose.armRClutch > 0.3, 'Arms clutch inward during cutting');
+
+// 11b. Pick-First Close-Up Cutting Stage + Real 3D Scissors/Knife/Cleaver Models
+const rig3D = CutStage3DModelsP3.create3DToolRig(new THREE.Scene());
+const toolMeshes = rig3D.getMeshes();
+assert.ok(toolMeshes.scissors && toolMeshes.knife && toolMeshes.cleaver, 'All 3 real 3D tool models built');
+let p3Committed = 0;
+const csCtrl = CutStage3DModelsP3.createCutStageController({
+  onCommitCut: () => p3Committed++
+});
+csCtrl.enterPickMode('scissors');
+assert.equal(csCtrl.beginSwipeCut(0, -1, 0, 1, [p3Piece]), false, 'Must pick victim before swiping');
+const bystander = { id: 502, wx: 1.5, wz: 3.1, mood: 'eager', colorIdx: 1 };
+csCtrl.pickVictim(p3Piece, [p3Piece, bystander]);
+assert.equal(csCtrl.getState().mode, 'aim', 'Picking victim enters close-up aim mode');
+assert.equal(p3Piece.mood, 'scared', 'Picked victim reacts scared');
+assert.equal(bystander.mood, 'cry_witness', 'Bystander block reacts with crying witness mood');
+assert.equal(csCtrl.beginSwipeCut(p3Piece.wx, p3Piece.wz - 1, p3Piece.wx, p3Piece.wz + 1, [p3Piece, bystander]), true);
+for (let i = 0; i < 40; i++) csCtrl.update(1 / 30, [p3Piece, bystander]);
+assert.equal(p3Committed, 1, '3D Scissors cut animation commits exactly once');
+
+// 11c. Picked-Up Juice Dripping
+const dripCtrl = PickupDripP3.createPickupDripController(new THREE.Scene());
+const dripPiece = { id: 503, wx: 0, wy: 1.1, wz: 0, colorIdx: 1, isCut: true, wetnessTimer: 10, poly: sqPoly, faceRig: exactLeft };
+for (let i = 0; i < 30; i++) {
+  dripCtrl.updateHeldPiece(dripPiece, 1 / 30, 'puzzle', p2Store);
+  dripCtrl.step(1 / 30, p2Store);
+}
+assert.ok(dripCtrl.getStats().totalDripped >= 3 && dripCtrl.getStats().totalSplatted >= 1, 'Held cut block actively drips & splats');
+
+// 11d. Papa's Pizzeria Discrete Scene Switching + On-Demand Spawner + Trash Chute + Clean Board Sweeper
+const swRoots = { puzzle: new THREE.Group(), kitchen: new THREE.Group(), bowl: new THREE.Group() };
+const switcher = SceneKitchenP3.createSceneSwitcher({ roots: swRoots });
+switcher.switchTo('kitchen', { instant: true });
+assert.equal(swRoots.puzzle.visible, false, 'Puzzle root hidden in Kitchen');
+assert.equal(swRoots.kitchen.visible, true, 'Kitchen root visible in Kitchen');
+assert.equal(swRoots.bowl.visible, false, 'Bowl root hidden in Kitchen');
+
+const dispWorld = WorldStore.createWorldStateStore(CONFIG);
+dispWorld.containerItems.push({ colorIdx: 0 }, { colorIdx: 1 }, { colorIdx: 2 });
+const dRes = SceneKitchenP3.dispenseNextBlock(dispWorld, item => {
+  const kp = { id: 700 + dispWorld.kitchenPieces.length, colorIdx: item.colorIdx, body: { x: 13.5, y: 0.2, z: 0 }, vis: {} };
+  dispWorld.kitchenPieces.push(kp);
+  return kp;
+});
+assert.equal(dRes.ok, true, 'On-demand dispenser spawns 1 block');
+assert.equal(dispWorld.containerItems.length, 2, 'Strictly 1 block dispensed, 2 remain queued (never auto-dumps all!)');
+
+let disposedVis = 0;
+const chuteCtrl = SceneKitchenP3.createTrashChuteController({ kitchenX: CONFIG.STATIONS.kitchenX });
+const mockEng = { destroyPieceVisual: () => disposedVis++, syncKitchenPuddles: () => {} };
+chuteCtrl.trashBlock(dispWorld.kitchenPieces[0], dispWorld, mockEng);
+for (let i = 0; i < 15; i++) chuteCtrl.update(1 / 30, dispWorld, mockEng);
+assert.equal(dispWorld.kitchenPieces.length, 0, 'Trash chute deletes block from kitchenPieces');
+assert.equal(disposedVis, 1, 'Trash chute disposes GPU visual buffers');
+
+dispWorld.kitchenDiceCubes.push({ x: 13.5, y: 0.1, z: 0 }, { x: 13.8, y: 0.1, z: 0.2 });
+dispWorld.grinder.ribbons.push({ x: 12, y: 0.1, z: 0 });
+dispWorld.addKitchenPuddle(13.5, 0, '#ff9632', 0.4);
+const sweeper = SceneKitchenP3.createBoardSweeper({ kitchenX: CONFIG.STATIONS.kitchenX });
+sweeper.startSweep(dispWorld, mockEng);
+for (let i = 0; i < 20; i++) sweeper.update(1 / 30, dispWorld, mockEng);
+assert.equal(dispWorld.kitchenDiceCubes.length, 0, 'Clean Board sweeps all minced cubes');
+assert.equal(dispWorld.grinder.ribbons.length, 0, 'Clean Board sweeps all grinder ribbons');
+assert.equal(dispWorld.kitchenPuddles.length, 0, 'Clean Board flushes puddles');
+
+// 11e. New Expressive Moods
+for (const m of ['gasp', 'running', 'cry_witness', 'bloodshot']) {
+  assert.ok(FacesMod.MOODS[m], `Missing Phase 3 mood: ${m}`);
+}
+
+results.phase3_ImmersionAndFramerate = {
+  runInDustPuffs: p3Dust,
+  cutStageCommitted: p3Committed,
+  pickupDrips: dripCtrl.getStats().totalDripped,
+  pickupSplats: dripCtrl.getStats().totalSplatted,
+  pizzeriaSceneIsolated: !swRoots.puzzle.visible && swRoots.kitchen.visible && !swRoots.bowl.visible,
+  onDemandRemainingAfter1Drop: dispWorld.containerItems.length,
+  trashDisposed: disposedVis,
+  cleanBoardZeroDebris: dispWorld.kitchenDiceCubes.length === 0 && dispWorld.grinder.ribbons.length === 0
+};
+
 results.wwwTotalKB = Math.round(totalBytes / 1024);
-assert.ok(totalBytes < 1150 * 1024, `Offline www/ bundle must stay tiny (<1150 KB), got ${results.wwwTotalKB} KB`);
+assert.ok(totalBytes < 1950 * 1024, `Offline www/ bundle must stay tiny (<1950 KB), got ${results.wwwTotalKB} KB`);
 
 console.log(JSON.stringify({ status: 'ALL_TESTS_PASSED', results }, null, 2));

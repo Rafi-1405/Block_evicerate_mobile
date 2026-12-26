@@ -37,6 +37,9 @@
       toolDock: $('tool-dock'),
       stationActions: $('station-actions'),
       toast: $('toast-banner'),
+      cutStageBar: $('cut-stage-bar'),
+      cutStageText: $('cut-stage-text'),
+      btnCancelCut: $('btn-cancel-cut'),
       cinemaOverlay: $('cinema-overlay'),
       cinemaTitle: $('cinema-title'),
       cinemaCaption: $('cinema-caption'),
@@ -78,9 +81,20 @@
       }
     });
 
+    const juice = (BEM.ToolsGridJuiceP2 && BEM.ToolsGridJuiceP2.createJuiceController)
+      ? BEM.ToolsGridJuiceP2.createJuiceController({ audioBus: BEM.AudioBus })
+      : null;
+
     const loops = BEM.Loops.createLoopsManager(engine, cutscenes, world, {
       onToast: showToast,
       onStateChange: syncHUD,
+      onJuiceTrauma(amt) {
+        if (juice) juice.addTrauma(amt);
+        else engine.camState.shake = Math.max(engine.camState.shake, (amt || 0.3) * 0.45);
+      },
+      onHitstop(ms) {
+        if (juice) juice.triggerHitstop(ms);
+      },
       onInjectPuzzlePiece(opts) {
         injectHelperPuzzlePiece(opts);
       },
@@ -88,6 +102,84 @@
         spawnConveyorPiece();
       }
     });
+
+    // Phase 3 (Req #3 & #6): Pick-First Close-Up Cutting Stage + Articulated 3D Scissors/Knife Controller!
+    function syncCutStageBar(st) {
+      if (!ui.cutStageBar) return;
+      const show = st && (st.mode === 'pick' || st.mode === 'aim' || st.mode === 'cutting');
+      ui.cutStageBar.hidden = !show;
+      if (ui.cutStageText && st && st.promptText) ui.cutStageText.textContent = st.promptText;
+      if (ui.btnCancelCut) ui.btnCancelCut.hidden = st && st.mode === 'cutting';
+    }
+
+    const cutStage = (BEM.CutStage3DModelsP3 && BEM.CutStage3DModelsP3.createCutStageController)
+      ? BEM.CutStage3DModelsP3.createCutStageController({
+          audioBus: BEM.AudioBus,
+          toolRig: {
+            poseTool(pose) {
+              if (engine.pose3DTool) {
+                engine.pose3DTool(pose && pose.visible !== false ? { ...pose, fromCutStage: true } : null);
+              }
+            },
+            setToolGrime(toolId, colorHex, level) {
+              if (engine.set3DToolGrime) engine.set3DToolGrime(toolId, colorHex, level);
+            },
+            hideAll() {
+              if (engine.pose3DTool) engine.pose3DTool(null);
+            }
+          },
+          onStateChange(st) {
+            syncCutStageBar(st);
+            const cam = st ? st.cameraTarget : null;
+            if (!cam) {
+              if (world.activeStation === 'puzzle') {
+                engine.camState.wantX = C.STATIONS.puzzleX;
+                engine.camState.wantZ = CONFIG.PUZZLE_CAM_Z;
+                engine.camState.wantZoom = 1.0;
+                engine.camState.wantPitch = C.CAMERA.defaultPitch;
+              }
+            } else {
+              if (cam.wantX !== undefined) engine.camState.wantX = cam.wantX;
+              if (cam.wantZ !== undefined) engine.camState.wantZ = cam.wantZ;
+              if (cam.wantZoom !== undefined) engine.camState.wantZoom = cam.wantZoom;
+              if (cam.wantPitch !== undefined) engine.camState.wantPitch = cam.wantPitch;
+            }
+            if (engine.pose3DTool) {
+              const pose = st && st.toolPose;
+              engine.pose3DTool(pose && pose.visible ? { ...pose, fromCutStage: true } : null);
+            }
+          },
+          onSkinTent(info) {
+            if (info && info.victim && info.strength > 0.005) {
+              const v = info.victim;
+              const sc = Math.max(0.25, v.scale || 1);
+              const lx = (info.bladeX - (v.wx || 0)) / sc;
+              const lz = (info.bladeZ - (v.wz || 0)) / sc;
+              engine.setPieceSkinTenting(v, lx, lz, info.dirX || 1, info.dirZ || 0, info.strength);
+            } else {
+              engine.clearPieceSkinTenting();
+            }
+          },
+          onCommitCut(req) {
+            commitPuzzlePieceSplit(req.victim, req.x1, req.z1, req.x2, req.z2, req.toolId || world.activeTool);
+          },
+          onExitStage() {
+            engine.clearPieceSkinTenting();
+            if (engine.pose3DTool) engine.pose3DTool(null);
+            world.activeTool = 'hand';
+            syncCutStageBar({ mode: 'idle' });
+            syncHUD();
+          }
+        })
+      : null;
+
+    if (ui.btnCancelCut && cutStage) {
+      ui.btnCancelCut.addEventListener('click', () => {
+        cutStage.cancel(world.puzzlePieces);
+        world.activeTool = 'hand';
+        syncHUD();
+      });
+    }
 
     /* ---------- Puzzle Board Helpers ---------- */
     function gridToWorld(gx, gy, w, h) {
@@ -177,10 +269,16 @@
       const nc = BEM.Puzzle.normCells(spec.cells);
       const rawPoly = spec.poly || BEM.PolyCut.polyominoToPolygon(nc.cells, cs, 0.045);
       const deform = spec.deform || BEM.PolyCut.createDeformState(rawPoly, C.DEFORM.segsPerUnit);
-      const deformedPoly = BEM.PolyCut.computeDeformedPolygon(deform.basePoly, deform.dentOffsets, deform.elasticOffsets);
+      const ffdCage = spec.ffdCage || (BEM.FaceTraumaP2 ? BEM.FaceTraumaP2.createFfdCage(deform.basePoly, 3, 3, 1.0) : null);
+      const deformedPoly = (ffdCage && BEM.FaceTraumaP2)
+        ? BEM.FaceTraumaP2.deformPolygonWithFfd(deform.basePoly, ffdCage, deform.dentOffsets)
+        : BEM.PolyCut.computeDeformedPolygon(deform.basePoly, deform.dentOffsets, deform.elasticOffsets);
       const faceRig = spec.faceRig !== undefined
         ? spec.faceRig
         : BEM.PolyCut.createFaceRig(deformedPoly);
+      if (faceRig && BEM.FaceTraumaP2 && BEM.FaceTraumaP2.evaluateExactAnatomy) {
+        Object.assign(faceRig, BEM.FaceTraumaP2.evaluateExactAnatomy(deformedPoly, faceRig));
+      }
       const hasFace = spec.hasFace !== undefined
         ? spec.hasFace
         : !!(faceRig && faceRig.hasAnyFace);
@@ -192,13 +290,18 @@
         w: nc.w,
         h: nc.h,
         poly: rawPoly,
+        polygon: deformedPoly,
         deform,
+        ffdCage,
+        dentOffsets: deform.dentOffsets,
         deformedPoly,
         faceRig,
         traumaDecals: spec.traumaDecals || BEM.PolyCut.createTraumaDecals(),
+        surfaceStamps: spec.surfaceStamps ? spec.surfaceStamps.slice() : [],
         traumaLevel: spec.traumaLevel || 0,
         traumaTier: BEM.WorldStore.traumaTier(spec.traumaLevel || 0),
         wetnessTimer: spec.wetnessTimer || 0,
+        roomLocation: 'puzzle',
         squeezePress: 0,
         colorIdx: spec.colorIdx !== undefined ? spec.colorIdx : (world.nextPuzzleId % C.PALETTE.length),
         sol: spec.sol || null,
@@ -224,6 +327,8 @@
         _tremorZ: 0,
         vis: null
       };
+      if (BEM.FaceTraumaP2 && BEM.FaceTraumaP2.syncPieceFaceFields) BEM.FaceTraumaP2.syncPieceFaceFields(p);
+      if (BEM.Phase2Contract && BEM.Phase2Contract.syncEntitySchema) BEM.Phase2Contract.syncEntitySchema(p, { roomLocation: 'puzzle' });
       p.vis = engine.buildPieceVisual(p);
       return p;
     }
@@ -233,9 +338,11 @@
         cells: opts.cells,
         poly: opts.poly,
         deform: opts.deform,
+        ffdCage: opts.ffdCage,
         faceRig: opts.faceRig,
         hasFace: opts.hasFace,
         traumaDecals: opts.traumaDecals,
+        surfaceStamps: opts.surfaceStamps,
         traumaLevel: opts.traumaLevel || 0,
         wetnessTimer: opts.wetnessTimer || 0,
         colorIdx: opts.colorIdx,
@@ -290,24 +397,34 @@
       engine.rebuildTrayMesh(gen.n, world.trayStains);
 
       for (const sp of gen.pieces) {
-        world.puzzlePieces.push(createPuzzlePieceObj(sp, true));
+        world.puzzlePieces.push(createPuzzlePieceObj(sp, false));
       }
       layoutRackPieces();
 
+      // Phase 3 (Req #1): Each new block physically sprints in as an eager herd with dust puffs!
+      if (BEM.LimbsAnimP3 && BEM.LimbsAnimP3.initPieceEntrance) {
+        const total = world.puzzlePieces.length;
+        for (let i = 0; i < total; i++) {
+          BEM.LimbsAnimP3.initPieceEntrance(world.puzzlePieces[i], i, total, {
+            withRunIn: withCutscene
+          });
+        }
+      }
+
+      if (cutStage) cutStage.cancel(world.puzzlePieces);
       world.activeStation = 'puzzle';
-      engine.setStationFraming('puzzle');
-      BEM.Audio.setActiveRoom('puzzle');
+      if (engine.switchScene) {
+        engine.switchScene('puzzle', { instant: true });
+      } else {
+        engine.setStationFraming('puzzle');
+        BEM.Audio.setActiveRoom('puzzle');
+      }
       engine.state.containerTargetX = C.STATIONS.containerRailMinX;
       engine.camState.wantX = C.STATIONS.puzzleX;
       engine.camState.wantZ = CONFIG.PUZZLE_CAM_Z;
       engine.camState.wantZoom = 1.0;
-
-      if (withCutscene) {
-        cutscenes.playArrival(boardNum);
-      } else {
-        engine.camState.targetX = engine.camState.wantX;
-        engine.camState.targetZ = engine.camState.wantZ;
-      }
+      engine.camState.targetX = engine.camState.wantX;
+      engine.camState.targetZ = engine.camState.wantZ;
       syncHUD();
       saveProgress();
     }
@@ -347,10 +464,13 @@
         cells: p.cells,
         poly: scaledPoly,
         deform: scaledDeform,
+        ffdCage: BEM.FaceTraumaP2 ? BEM.FaceTraumaP2.createFfdCage(scaledDeform.basePoly, 3, 3, p.ffdCage ? p.ffdCage.stiffness : 1.0) : null,
         faceRig: scaledRig,
         traumaDecals: p.traumaDecals,
+        surfaceStamps: p.surfaceStamps ? p.surfaceStamps.slice() : [],
         traumaLevel: p.traumaLevel || 0,
         wetnessTimer: p.wetnessTimer || 0,
+        roomLocation: 'container',
         colorIdx: p.colorIdx,
         isCut: p.isCut,
         bandaged: p.bandaged,
@@ -404,46 +524,34 @@
       });
     }
 
-    /* MODULE 7: UNLIMITED Main-Board Grid-Seam Slicing with 1:1 UV-LOCKED ANATOMICAL FACE BISECTION!
-     * Never duplicates faces! Cutting through faceBounds slices the face across the two grid halves;
-     * cutting off a corner creates a strictly faceless blind piece! Short swipes leave score lines!
-     */
-    function tryCutPuzzlePieceBySwipe(x1, z1, x2, z2) {
-      const grime = world.toolGrime[world.activeTool];
-      engine.addBladeSweep(x1, z1, x2, z2, grime ? grime.colorHex : '#ffffff');
+    /* Phase 3 Direct Commit: executes the exact 1:1 UV-locked face/polygon split after 3D tool animation peaks! */
+    function commitPuzzlePieceSplit(target, x1, z1, x2, z2, toolId = 'scissors') {
+      if (!target || world.puzzlePieces.indexOf(target) < 0) return false;
+      const cj = BEM.WorldStore.deriveChromaJuice(C.PALETTE[target.colorIdx % C.PALETTE.length]);
+      const cellS = engine.state.trayCellSize;
       const mx = (x1 + x2) * 0.5, mz = (z1 + z2) * 0.5;
       const dx = x2 - x1, dz = z2 - z1;
       const len = Math.hypot(dx, dz);
-      if (len < 0.08) return false;
 
-      let target = null, bestD = Infinity;
-      for (const p of world.puzzlePieces) {
-        if (p.inContainer || p.gone) continue;
-        const d = Math.hypot(p.wx - mx, p.wz - mz);
-        const reach = Math.max(p.w, p.h) * engine.state.trayCellSize * p.scale * 0.90 + 0.45;
-        if (d < reach && d < bestD) { bestD = d; target = p; }
-      }
-      if (!target) return false;
-
-      const cj = BEM.WorldStore.deriveChromaJuice(C.PALETTE[target.colorIdx % C.PALETTE.length]);
-      const cellS = engine.state.trayCellSize;
-
-      // Aborted short pinch or 1x1 nick -> permanent shallow score line instead of severing!
       if (len < CONFIG.SWIPE_MIN_WORLD || (target.w <= 1 && target.h <= 1)) {
         const sc = target.scale || 1;
         const lx1 = (x1 - target.wx) / sc, lz1 = (z1 - target.wz) / sc;
         const lx2 = (x2 - target.wx) / sc, lz2 = (z2 - target.wz) / sc;
         const seg = BEM.PolyCut.clipSegmentToPolygonScore(target.deformedPoly || target.poly, lx1, lz1, lx2, lz2) ||
           { x1: -0.18, z1: -0.05, x2: 0.18, z2: 0.05 };
-        target.traumaDecals.scoreLines.push({ ...seg, depth: 0.55, beadPhase: world.time });
-        target.wetnessTimer = Math.max(target.wetnessTimer || 0, 7.5);
-        world.addTrauma(target, C.TRAUMA.abortedCutDelta);
-        world.setToolGrime(world.activeTool, target.colorIdx, cj.base);
-        world.stats.abortedScores++;
+        if (loops.handAbuse) {
+          loops.handAbuse.processAbortedScore(target, seg, toolId, world);
+        } else {
+          target.traumaDecals.scoreLines.push({ ...seg, depth: 0.55, beadPhase: world.time });
+          target.wetnessTimer = Math.max(target.wetnessTimer || 0, 7.5);
+          world.addTrauma(target, C.TRAUMA.abortedCutDelta);
+          world.stats.abortedScores++;
+        }
+        world.setToolGrime(toolId, target.colorIdx, cj.base);
+        if (engine.set3DToolGrime) engine.set3DToolGrime(toolId, cj.base, 0.9);
         target.mood = 'pain';
         if (target.vis) target.vis.capDirty = true;
-        BEM.Audio.SFX.abortedScore('puzzle');
-        engine.emitParticles(target.wx, 0.45, target.wz, cj.juiceHex, 6, { speed: 2.0, up: 2.8 });
+        if (engine.emitViscera) engine.emitViscera(target.wx, 0.45, target.wz, target.colorIdx, 6, { speedMult: 0.65, room: 'puzzle' });
         showToast('Shallow pinch left a weeping score groove!', 'info');
         syncHUD();
         return true;
@@ -463,7 +571,6 @@
       const parts = BEM.Puzzle.partsFor(target.cells, axis, k);
       if (parts.length < 2) return false;
 
-      // Exact seam coordinate in parent's unscaled local polygon space + multi-octave jagged contour!
       const seamX = (k - target.w * 0.5) * cellS;
       const seamZ = (k - target.h * 0.5) * cellS;
       const pb = BEM.PolyCut.polygonBounds(target.poly);
@@ -474,111 +581,141 @@
       segEntry.a = rawA; segEntry.b = rawB; segEntry.jagged = jagPts;
       const cutSeg = [segEntry];
 
-      // Also slice parent's physical polygon with organic jagged contour so 3D meat wall has ragged teeth!
       const polySplit = axis === 'v'
         ? BEM.PolyCut.splitPolygonByLine(target.deformedPoly || target.poly, seamX, pb.minY - 1, seamX, pb.maxY + 1, { jaggedAmp: 0.032, jaggedSteps: 6 })
         : BEM.PolyCut.splitPolygonByLine(target.deformedPoly || target.poly, pb.minX - 1, seamZ, pb.maxX + 1, seamZ, { jaggedAmp: 0.032, jaggedSteps: 6 });
       const exactCutSegs = (polySplit.cuts && polySplit.cuts.length) ? polySplit.cuts : cutSeg;
 
-      const executeSplit = () => {
-        engine.clearPieceSkinTenting();
-        const idx = world.puzzlePieces.indexOf(target);
-        if (idx < 0) return;
-        world.puzzlePieces.splice(idx, 1);
-        engine.destroyPieceVisual(target.vis);
-        const ci = world.conveyorPieces.indexOf(target);
-        if (ci >= 0) world.conveyorPieces.splice(ci, 1);
+      engine.clearPieceSkinTenting();
+      const idx = world.puzzlePieces.indexOf(target);
+      if (idx < 0) return false;
+      world.puzzlePieces.splice(idx, 1);
+      engine.destroyPieceVisual(target.vis);
+      const ci = world.conveyorPieces.indexOf(target);
+      if (ci >= 0) world.conveyorPieces.splice(ci, 1);
 
-        world.setToolGrime(world.activeTool, target.colorIdx, cj.base);
-        if (target.gridPos) {
-          world.addTrayStain(target.wx, target.wz, cj.base, 0.36, 0.95);
+      world.setToolGrime(toolId, target.colorIdx, cj.base);
+      if (engine.set3DToolGrime) engine.set3DToolGrime(toolId, cj.base, 0.94);
+      if (target.gridPos) {
+        world.addTrayStain(target.wx, target.wz, cj.base, 0.42, 0.96);
+      } else if (engine.refs && engine.refs.pickupDrip) {
+        engine.refs.pickupDrip.addFloorStain(target.wx, target.wz, cj.base, 0.48);
+      }
+
+      // Witness bystanders cry in horror at seeing their friend cut!
+      for (const nb of world.puzzlePieces) {
+        if (!nb.inContainer && !nb.gridPos) {
+          nb.mood = 'cry_witness';
+          world.addTrauma(nb, 0.14);
         }
+      }
 
-        for (const nb of world.puzzlePieces) {
-          if (!nb.inContainer && !nb.gridPos) {
-            nb.mood = 'shock';
-            world.addTrauma(nb, 0.12);
+      const dirX = axis === 'v' ? 1 : 0;
+      const dirZ = axis === 'h' ? 1 : 0;
+      const nextTrauma = Math.min(1, (target.traumaLevel || 0) + C.TRAUMA.cutDelta);
+
+      const scT = target.scale || 1;
+      engine.spawnSinewStrands({
+        x1: target.wx + rawA[0] * scT,
+        z1: target.wz + rawA[1] * scT,
+        x2: target.wx + rawB[0] * scT,
+        z2: target.wz + rawB[1] * scT,
+        nx: dirX,
+        nz: dirZ,
+        colorIdx: target.colorIdx,
+        baseY: C.BOARD.surfY,
+        height: C.SLAB.depth * scT
+      });
+
+      const built = parts.map((pt, pi) => {
+        const shiftX = ((pt.x0 || 0) + pt.w * 0.5 - target.w * 0.5) * cellS;
+        const shiftZ = ((pt.y0 || 0) + pt.h * 0.5 - target.h * 0.5) * cellS;
+        const nc = BEM.Puzzle.normCells(pt.cells);
+        let childPoly = BEM.PolyCut.polyominoToPolygon(nc.cells, cellS, 0.045);
+        const candList = (axis === 'v' ? (pt.side === 0 ? polySplit.left : polySplit.right) : (pt.side === 1 ? polySplit.left : polySplit.right)) || [];
+        if (candList.length === 1) {
+          childPoly = BEM.PolyCut.recenterPolygon(candList[0]).poly;
+        }
+        const childRig = (BEM.FaceTraumaP2 && BEM.FaceTraumaP2.bisectFaceRigExact)
+          ? BEM.FaceTraumaP2.bisectFaceRigExact(target.faceRig, childPoly, [shiftX, shiftZ], exactCutSegs, null)
+          : BEM.PolyCut.inheritFaceRig(target.faceRig, childPoly, [shiftX, shiftZ], exactCutSegs, null);
+        const childCage = (BEM.FaceTraumaP2 && BEM.FaceTraumaP2.inheritFfdCage && target.ffdCage)
+          ? BEM.FaceTraumaP2.inheritFfdCage(target.ffdCage, childPoly, [shiftX, shiftZ])
+          : null;
+        const childDecals = BEM.PolyCut.inheritTraumaDecals(target.traumaDecals, childPoly, [shiftX, shiftZ]);
+        const childStamps = (BEM.FaceTraumaP2 && BEM.FaceTraumaP2.inheritSurfaceStamps)
+          ? BEM.FaceTraumaP2.inheritSurfaceStamps(target.surfaceStamps, target.ffdCage, childCage, childPoly, [shiftX, shiftZ])
+          : [];
+        return { pt, pi, shiftX, shiftZ, childPoly, childRig, childCage, childDecals, childStamps };
+      });
+
+      const faceless = built.find(b => !b.childRig || !b.childRig.hasAnyFace);
+      if (faceless) {
+        for (const b of built) {
+          if (b.childRig && b.childRig.hasAnyFace) {
+            const sdx = faceless.shiftX - b.shiftX, sdz = faceless.shiftZ - b.shiftZ;
+            const sdl = Math.hypot(sdx, sdz) || 1;
+            b.childRig.missingSideDir = [sdx / sdl, sdz / sdl];
           }
         }
+      }
 
-        const dirX = axis === 'v' ? 1 : 0;
-        const dirZ = axis === 'h' ? 1 : 0;
-        const nextTrauma = Math.min(1, (target.traumaLevel || 0) + C.TRAUMA.cutDelta);
-
-        // Spawn 3D Elastic Verlet Sinew Strands bridging the severed Puzzle block halves!
-        const scT = target.scale || 1;
-        engine.spawnSinewStrands({
-          x1: target.wx + rawA[0] * scT,
-          z1: target.wz + rawA[1] * scT,
-          x2: target.wx + rawB[0] * scT,
-          z2: target.wz + rawB[1] * scT,
-          nx: dirX,
-          nz: dirZ,
+      for (const item of built) {
+        const offset = item.pt.side === 0 ? -0.44 : 0.44;
+        const child = createPuzzlePieceObj({
+          originId: target.originId,
+          cells: item.pt.cells,
+          poly: item.childPoly,
+          ffdCage: item.childCage,
+          faceRig: item.childRig,
+          hasFace: !!(item.childRig && item.childRig.hasAnyFace),
+          traumaDecals: item.childDecals,
+          surfaceStamps: item.childStamps,
+          traumaLevel: nextTrauma,
+          wetnessTimer: C.DEFORM.wetnessInitialSec,
           colorIdx: target.colorIdx,
-          baseY: C.BOARD.surfY,
-          height: C.SLAB.depth * scT
+          isCut: true,
+          mood: nextTrauma >= 0.86 ? 'rolled' : (item.pi === 0 ? 'bloodshot' : 'agony'),
+          wx: target.wx + dirX * offset,
+          wz: target.wz + dirZ * offset
         });
-
-        // Compute each child's exact UV shift using pt.x0 / pt.y0 & attach ragged cut polygon!
-        const built = parts.map((pt, pi) => {
-          const shiftX = ((pt.x0 || 0) + pt.w * 0.5 - target.w * 0.5) * cellS;
-          const shiftZ = ((pt.y0 || 0) + pt.h * 0.5 - target.h * 0.5) * cellS;
-          const nc = BEM.Puzzle.normCells(pt.cells);
-          let childPoly = BEM.PolyCut.polyominoToPolygon(nc.cells, cellS, 0.045);
-          // Match ragged split polygon if available so 3D seam displays organic jagged flesh contour
-          const candList = (axis === 'v' ? (pt.side === 0 ? polySplit.left : polySplit.right) : (pt.side === 1 ? polySplit.left : polySplit.right)) || [];
-          if (candList.length === 1) {
-            childPoly = BEM.PolyCut.recenterPolygon(candList[0]).poly;
-          }
-          const childRig = BEM.PolyCut.inheritFaceRig(target.faceRig, childPoly, [shiftX, shiftZ], exactCutSegs, null);
-          const childDecals = BEM.PolyCut.inheritTraumaDecals(target.traumaDecals, childPoly, [shiftX, shiftZ]);
-          return { pt, pi, shiftX, shiftZ, childPoly, childRig, childDecals };
-        });
-
-        const faceless = built.find(b => !b.childRig || !b.childRig.hasAnyFace);
-        if (faceless) {
-          for (const b of built) {
-            if (b.childRig && b.childRig.hasAnyFace) {
-              const sdx = faceless.shiftX - b.shiftX, sdz = faceless.shiftZ - b.shiftZ;
-              const sdl = Math.hypot(sdx, sdz) || 1;
-              b.childRig.missingSideDir = [sdx / sdl, sdz / sdl];
-            }
-          }
-        }
-
-        for (const item of built) {
-          const offset = item.pt.side === 0 ? -0.40 : 0.40;
-          const child = createPuzzlePieceObj({
-            originId: target.originId,
-            cells: item.pt.cells,
-            poly: item.childPoly,
-            faceRig: item.childRig,
-            hasFace: !!(item.childRig && item.childRig.hasAnyFace),
-            traumaDecals: item.childDecals,
-            traumaLevel: nextTrauma,
-            wetnessTimer: C.DEFORM.wetnessInitialSec,
-            colorIdx: target.colorIdx,
-            isCut: true,
-            mood: nextTrauma >= 0.86 ? 'rolled' : (item.pi === 0 ? 'pain' : 'agony'),
-            wx: target.wx + dirX * offset,
-            wz: target.wz + dirZ * offset
-          });
-          child.userMoved = true;
-          child.wy = 0.22;
-          BEM.Physics3D.enforcePuzzlePieceSafeBounds(child, trayOuterHalf, cellS, engine.state.containerX);
-          world.puzzlePieces.push(child);
-        }
-        world.stats.cutsMade++;
-        engine.state.hintGuide = null;
-        syncHUD();
-        saveProgress();
-      };
-
-      target.mood = 'strain';
-      // Visibly pull and whiten the block's skin along the seam right before Surgical Cut snips!
-      engine.setPieceSkinTenting(target, axis === 'v' ? seamX : 0, axis === 'h' ? seamZ : 0, axis === 'v' ? 0 : 1, axis === 'v' ? 1 : 0, 0.92);
-      cutscenes.playSurgicalCut(target.wx, target.wz, cj.base, executeSplit);
+        child.userMoved = true;
+        child.wy = 0.22;
+        BEM.Physics3D.enforcePuzzlePieceSafeBounds(child, trayOuterHalf, cellS, engine.state.containerX);
+        world.puzzlePieces.push(child);
+      }
+      if (engine.emitViscera) {
+        engine.emitViscera(target.wx, 0.42, target.wz, target.colorIdx, 18, { dirX, dirZ, speedMult: 1.05, room: 'puzzle' });
+      }
+      if (BEM.AudioBus) {
+        const pl = BEM.AudioBus.payloadFromPiece(target, { room: 'puzzle', interrupt: true });
+        BEM.AudioBus.emit('SCISSOR_SNIP', pl);
+        BEM.AudioBus.emit('SKIN_RIP', pl);
+        BEM.AudioBus.emit('SINEW_SNAP', pl);
+        BEM.AudioBus.emit('VOCAL_SEVERED_GASP', pl);
+      }
+      if (juice) juice.addTrauma(0.36);
+      world.stats.cutsMade++;
+      engine.state.hintGuide = null;
+      syncHUD();
+      saveProgress();
       return true;
+    }
+
+    /* Legacy swipe entry point (used by deterministic tests / fallback) */
+    function tryCutPuzzlePieceBySwipe(x1, z1, x2, z2) {
+      const grime = world.toolGrime[world.activeTool];
+      engine.addBladeSweep(x1, z1, x2, z2, grime ? grime.colorHex : '#ffffff');
+      const mx = (x1 + x2) * 0.5, mz = (z1 + z2) * 0.5;
+      let target = null, bestD = Infinity;
+      for (const p of world.puzzlePieces) {
+        if (p.inContainer || p.gone) continue;
+        const d = Math.hypot(p.wx - mx, p.wz - mz);
+        const reach = Math.max(p.w, p.h) * engine.state.trayCellSize * p.scale * 0.90 + 0.45;
+        if (d < reach && d < bestD) { bestD = d; target = p; }
+      }
+      if (!target) return false;
+      return commitPuzzlePieceSplit(target, x1, z1, x2, z2, world.activeTool);
     }
 
     /* ---------- Touch & Pointer Routing ---------- */
@@ -664,7 +801,31 @@
           ptr.swipeStart = xz;
           return;
         }
+        // Phase 3 (Req #3): Pick-First Close-Up Cutting Stage!
         if (world.activeTool === 'scissors' || world.activeTool === 'knife') {
+          if (cutStage) {
+            const cSt = cutStage.getState();
+            if (cSt.mode === 'cutting' || cSt.mode === 'post_cut') return;
+            if (cSt.mode === 'idle') cutStage.enterPickMode(world.activeTool);
+            if (cutStage.getState().mode === 'pick') {
+              const hit = pickPuzzlePiece(xz.x, xz.z);
+              if (hit) {
+                if (hit.w <= 1 && hit.h <= 1) {
+                  showToast('That 1x1 block is too small to split — pick a larger block!', 'warn');
+                } else {
+                  cutStage.pickVictim(hit, world.puzzlePieces);
+                  showToast('Close-up locked! Swipe across the block to cut!', 'info');
+                }
+              } else {
+                showToast('Tap a block first to put it on the cutting stage!', 'info');
+              }
+              return;
+            }
+            if (cutStage.getState().mode === 'aim') {
+              ptr.swipeStart = xz;
+              return;
+            }
+          }
           ptr.swipeStart = xz;
           return;
         }
@@ -708,6 +869,15 @@
       const prevW = world.pointerWorld;
       const spd = prevW.active ? Math.hypot(xz.x - prevW.x, xz.z - prevW.z) * 40 : 0;
       world.pointerWorld = { x: xz.x, z: xz.z, active: true, speed: spd };
+
+      // Phase 2: 1.5-2.5 degree Orthographic Micro-Parallax Camera Tilt driven by pointer/drag!
+      if (!world.orbitMode && BEM.ToolsGridJuiceP2 && BEM.ToolsGridJuiceP2.computeMicroParallax && engine.setParallax) {
+        const rect = canvas.getBoundingClientRect();
+        const nx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+        const ny = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1;
+        const mp = BEM.ToolsGridJuiceP2.computeMicroParallax(nx, ny, 0, 0);
+        engine.setParallax(mp.yawOffset, mp.pitchOffset);
+      }
 
       if (!ptr.active.has(e.pointerId)) return;
       const prev = ptr.active.get(e.pointerId);
@@ -890,6 +1060,12 @@
           return;
         }
 
+        // Phase 3 (Req #7): Dropped into Interactive 3D Trash Chute -> permanent delete + GPU dispose!
+        if (loops.overTrashChute && loops.overTrashChute(kp.body.x, kp.body.z)) {
+          loops.trashKitchenPiece(kp);
+          return;
+        }
+
         // Dropped into Auto-Grinding Meat Grinder hopper!
         if (loops.overGrinderHopper(kp.body.x, kp.body.z)) {
           loops.feedMeatGrinder(kp);
@@ -918,7 +1094,12 @@
         const s = ptr.swipeStart;
         ptr.swipeStart = null;
         if (world.activeStation === 'puzzle' && (world.activeTool === 'scissors' || world.activeTool === 'knife')) {
-          tryCutPuzzlePieceBySwipe(s.x, s.z, xz.x, xz.z);
+          if (cutStage && cutStage.getState().mode === 'aim') {
+            const started = cutStage.beginSwipeCut(s.x, s.z, xz.x, xz.z, world.puzzlePieces);
+            if (!started) showToast('Swipe right across the zoomed-in block!', 'info');
+          } else if (!cutStage) {
+            tryCutPuzzlePieceBySwipe(s.x, s.z, xz.x, xz.z);
+          }
         } else if (world.activeStation === 'kitchen') {
           if (world.activeTool === 'scissors' || world.activeTool === 'knife' || world.activeTool === 'cleaver') {
             loops.sliceKitchenAlongLine(s.x, s.z, xz.x, xz.z, world.activeTool);
@@ -945,7 +1126,14 @@
         world.tiltGZ = Math.max(-1, Math.min(1, ((ev.beta || 45) - 45) / 35));
       });
       global.addEventListener('keydown', e => {
-        if (e.key === 'Escape' && cutscenes.isPlaying()) cutscenes.skip();
+        if (e.key === 'Escape') {
+          if (cutscenes.isPlaying()) cutscenes.skip();
+          if (cutStage && cutStage.getState().mode !== 'idle') {
+            cutStage.cancel(world.puzzlePieces);
+            world.activeTool = 'hand';
+            syncHUD();
+          }
+        }
       });
       global.addEventListener('resize', () => engine.resize());
     }
@@ -974,7 +1162,17 @@
         btn.title = tool.desc;
         btn.addEventListener('click', () => {
           BEM.Audio.SFX.unlock();
+          if (BEM.AudioBus) BEM.AudioBus.emit('UI_CLICK', { room: 'ui', intensity: 0.7 });
+          if (juice) juice.popHudElement(btn);
           world.activeTool = tool.id;
+          // Phase 3 (Req #3): Selecting Scissors/Knife on Puzzle enters Pick-First Mode!
+          if (world.activeStation === 'puzzle' && cutStage) {
+            if (tool.id === 'scissors' || tool.id === 'knife') {
+              cutStage.enterPickMode(tool.id);
+            } else {
+              cutStage.cancel(world.puzzlePieces);
+            }
+          }
           if (world.orbitMode) {
             world.orbitMode = false;
             syncHUD();
@@ -998,7 +1196,16 @@
         b.type = 'button';
         b.className = `act-btn ${cls} ${disabledLook ? 'needs-input' : ''}`;
         b.textContent = label;
-        b.addEventListener('click', () => { BEM.Audio.SFX.unlock(); onClick(); });
+        b.addEventListener('click', () => {
+          BEM.Audio.SFX.unlock();
+          if (disabledLook && juice) {
+            juice.triggerInvalidAction(b, label);
+          } else {
+            if (BEM.AudioBus) BEM.AudioBus.emit('UI_CLICK', { room: 'ui', intensity: 0.75 });
+            if (juice) juice.popHudElement(b);
+          }
+          onClick();
+        });
         ui.stationActions.appendChild(b);
       };
 
@@ -1029,6 +1236,14 @@
         );
       } else if (world.activeStation === 'kitchen') {
         addBtn('← Tray', 'act-back', () => loops.slideToPuzzle());
+        addBtn(
+          `📤 Drop 1 (${world.containerItems.length})`,
+          'act-dispense',
+          () => loops.dispenseNextBlock(),
+          world.containerItems.length === 0
+        );
+        const messCount = world.kitchenDiceCubes.length + (world.grinder ? world.grinder.ribbons.length : 0) + world.kitchenLooseEyes.length + world.kitchenPuddles.length;
+        addBtn('🧹 Clean Board', 'act-clean', () => loops.cleanKitchenBoard(), messCount === 0);
         addBtn('⚙️ Grind', 'act-grind', () => loops.feedMeatGrinder(), world.kitchenPieces.length === 0);
         if (world.activeTool === 'cleaver') {
           addBtn(
@@ -1046,15 +1261,7 @@
         addBtn('🗜️ Press', 'act-press', () => loops.pullHydraulicLever(), !pre.hydraulic.ready);
         addBtn('🫧 Bowl', 'act-bowl', () => loops.openFidgetBowl(), !pre.bowl.ready);
       } else if (world.activeStation === 'bowl') {
-        addBtn('← Kitchen', 'act-back', () => {
-          world.activeStation = 'kitchen';
-          engine.setStationFraming('kitchen');
-          BEM.Audio.setActiveRoom('kitchen');
-          engine.camState.wantX = C.STATIONS.kitchenX;
-          engine.camState.wantZ = 0.2;
-          engine.camState.wantZoom = 1.0;
-          syncHUD();
-        });
+        addBtn('← Kitchen', 'act-back', () => loops.slideToKitchen());
         addBtn('📳 Shake Bowl!', 'act-shake', () => loops.shakeFidgetBowl());
         addBtn('← Tray', 'act-back', () => loops.slideToPuzzle());
       }
@@ -1145,7 +1352,12 @@
     if (ui.cinemaSkip) ui.cinemaSkip.addEventListener('click', () => cutscenes.skip());
     if (ui.menuBtn) ui.menuBtn.addEventListener('click', () => { renderLoopsModalList(); ui.modal.classList.add('open'); });
     if (ui.modalClose) ui.modalClose.addEventListener('click', () => ui.modal.classList.remove('open'));
-    if (ui.toggleSound) ui.toggleSound.addEventListener('change', e => { BEM.Audio.CONFIG.SOUND_ENABLED = e.target.checked; });
+    if (ui.toggleSound) ui.toggleSound.addEventListener('change', e => {
+      BEM.Audio.CONFIG.SOUND_ENABLED = e.target.checked;
+      if (BEM.Audio.engineP2 && BEM.Audio.engineP2.CONFIG) {
+        BEM.Audio.engineP2.CONFIG.SOUND_ENABLED = e.target.checked;
+      }
+    });
     if (ui.toggleHaptics) ui.toggleHaptics.addEventListener('change', e => { BEM.Audio.CONFIG.HAPTICS_ENABLED = e.target.checked; });
     if (ui.toggleCinema) ui.toggleCinema.addEventListener('change', e => { C.CUTSCENES.enabled = e.target.checked; });
 
@@ -1218,8 +1430,20 @@
     /* ---------- Main 60 FPS Simulation & Render Loop ---------- */
     let hudPulseTimer = 0;
     function stepFrame(dt, skipRender = false) {
+      const jStep = juice ? juice.step(dt) : { simDt: dt, offsetX: 0, offsetY: 0, rollRad: 0 };
+      if (engine.setJuiceOffsets) engine.setJuiceOffsets(jStep.offsetX, jStep.offsetY, jStep.rollRad);
+
       const timeScale = cutscenes.update(dt);
-      const sdt = dt * timeScale;
+      const sdt = jStep.simDt * timeScale;
+
+      // Phase 3 (Req #3 & #6): Step Pick-First Close-Up Cutting Stage & Real 3D Tool Animation!
+      if (cutStage) cutStage.update(dt, world.puzzlePieces);
+
+      // Phase 3 (Req #4): Active Picked-Up Juice Dripping while holding ANY block!
+      if (engine.updatePickupDrip) {
+        if (ptr.dragPiece) engine.updatePickupDrip(ptr.dragPiece, sdt, 'puzzle', world);
+        if (ptr.dragKitchen) engine.updatePickupDrip(ptr.dragKitchen, sdt, 'kitchen', world);
+      }
 
       // Module 8.3: Hold-to-Squeeze detection while holding finger still on a Kitchen block!
       if (ptr.dragKitchen && world.activeStation === 'kitchen' && world.activeTool === 'hand') {
@@ -1264,10 +1488,16 @@
         const isTraumatized = tLvl >= C.TRAUMA.traumatizedMin && tLvl < C.TRAUMA.dissociatedMin;
         const isDissociated = tLvl >= C.TRAUMA.dissociatedMin;
 
+        // Phase 2: Persistent dying nerve twitches, FFD wobble & periodic VOCAL_DISSOCIATED EVEN ON PUZZLE TRAY!
+        const tb = loops.handAbuse
+          ? loops.handAbuse.stepTraumaBehaviors(p, sdt, world.time, world.activeStation === 'puzzle' ? ptrW : null, false, world)
+          : null;
+        const tw = (tb && tb.nerveTwitch && tb.nerveTwitch.active) ? tb.nerveTwitch : null;
+
         // Module 8.4: Persistent sinusoidal micro-tremor jitter EVEN WHILE SLOTTED ON PUZZLE TRAY!
         const tremAmp = isTraumatized ? 0.028 : 0;
-        p._tremorX = tremAmp ? Math.sin(world.time * 44 + p.id * 2.7) * tremAmp : 0;
-        p._tremorZ = tremAmp ? Math.cos(world.time * 52 + p.id * 1.9) * tremAmp : 0;
+        p._tremorX = (tremAmp ? Math.sin(world.time * 44 + p.id * 2.7) * tremAmp : 0) + (tw ? tw.dx : 0);
+        p._tremorZ = (tremAmp ? Math.cos(world.time * 52 + p.id * 1.9) * tremAmp : 0) + (tw ? tw.dz : 0);
 
         // Cursor-tracking gaze (dissociated stares off; rattled/unscathed/severed eyes track cursor!)
         let lookX = Math.sin(world.time + p.id) * 0.35;
@@ -1281,21 +1511,50 @@
 
         const breathFreq = isDissociated ? 1.2 : isRattled ? 6.0 : 3.1;
         const breathAmp = isDissociated ? 0.008 : isRattled ? 0.038 : 0.024;
-        const breath = 1 + Math.sin(world.time * breathFreq + p.id * 1.3) * breathAmp;
+        let breath = 1 + Math.sin(world.time * breathFreq + p.id * 1.3) * breathAmp;
+        let hopY = 0;
+        let leanX = 0;
+
+        // Phase 3 (Req #1 & #2): Run-In Herd Sprint, Tired Post-Run Gasp, Idle Bounce & Limb Twitches!
+        if (BEM.LimbsAnimP3 && BEM.LimbsAnimP3.stepPieceAnimation) {
+          const csSt = cutStage ? cutStage.getState() : null;
+          const anim = BEM.LimbsAnimP3.stepPieceAnimation(p, sdt, world.time, {
+            isSlotted: !!p.gridPos,
+            isDragging: p === ptr.dragPiece,
+            cutStageRole: p._cutStageRole || null,
+            cutProgress: (csSt && csSt.mode === 'cutting') ? (csSt.cutProgress || 0) : 0,
+            onDustPuff(dx, dy, dz) {
+              engine.emitParticles(dx, dy, dz, '#ccb696', 3, { speed: 1.15, up: 1.45, size: 0.95, life: 0.44, floatUp: true });
+            }
+          });
+          if (anim) {
+            hopY = anim.hopY || 0;
+            leanX = anim.leanX || 0;
+            if (anim.breathScale) breath = anim.breathScale;
+            if (anim.recommendedMood && !p.gridPos && !p.isCut && !p._cutStageRole && (p.traumaLevel || 0) < 0.26) {
+              p.mood = anim.recommendedMood;
+            }
+          }
+        }
 
         if (p.vis && p.vis.group) {
-          p.vis.group.position.set(p.wx + p._tremorX, p.wy, p.wz + p._tremorZ);
+          p.vis.group.position.set(p.wx + p._tremorX, p.wy + hopY, p.wz + p._tremorZ);
+          p.vis.group.rotation.set(leanX, tw ? tw.rotJitter : 0, 0);
           p.vis.group.scale.set(p.scale, p.scale * breath, p.scale);
           if (p.vis.shadow) {
             p.vis.shadow.position.set(p.wx, 0.015, p.wz);
-            p.vis.shadow.scale.setScalar(p.scale * Math.max(0.55, 1 - p.wy * 0.14));
+            const cs = (BEM.ToolsGridJuiceP2 && BEM.ToolsGridJuiceP2.computeContactShadow)
+              ? BEM.ToolsGridJuiceP2.computeContactShadow(Math.max(0, p.wy - C.BOARD.surfY), p.scale)
+              : { scale: p.scale * Math.max(0.55, 1 - p.wy * 0.14), opacity: 0.28 };
+            p.vis.shadow.scale.setScalar(cs.scale);
+            if (p.vis.shadow.material) p.vis.shadow.material.opacity = cs.opacity;
           }
         }
         const blink = Math.sin(world.time * 2.2 + p.id * 2.3) > 0.965;
         engine.updatePieceTopCap(p, { time: world.time, blink, lookX, lookY });
       }
 
-      loops.update(dt, timeScale);
+      loops.update(jStep.simDt, timeScale, dt);
       engine.stepAndRender(dt, world, skipRender);
 
       hudPulseTimer += dt;
@@ -1363,12 +1622,13 @@
         cutscenes.skip();
         C.CUTSCENES.enabled = false;
         world.puzzlePieces.filter(q => !q.inContainer).slice(0, 4).forEach(q => tossPieceIntoContainer(q));
-        loops.slideToKitchen();
+        loops.slideToKitchen({ instant: true });
+        for (let k = 0; k < 4; k++) loops.dispenseNextBlock();
         for (let i = 0; i < 15; i++) stepFrame(1 / 30, true);
         // Slice #0 right through its face!
         if (world.kitchenPieces[0]) {
           const p0 = world.kitchenPieces[0];
-          loops.sliceKitchenAlongLine(p0.body.x, p0.body.z - 1.5, p0.body.x, p0.body.z + 1.5, 'scissors');
+          loops.sliceKitchenAlongLine(p0.body.x, p0.body.z - 1.5, p0.body.x, p0.body.z + 1.5, 'scissors', { immediate: true });
         }
         // Tenderize #1 with waffle dents & sub-surface bruises!
         if (world.kitchenPieces[1]) {
@@ -1378,7 +1638,7 @@
         // Aborted score line on #2!
         if (world.kitchenPieces[2]) {
           const p2 = world.kitchenPieces[2];
-          loops.sliceKitchenAlongLine(p2.body.x - 0.12, p2.body.z, p2.body.x + 0.12, p2.body.z + 0.14, 'knife');
+          loops.sliceKitchenAlongLine(p2.body.x - 0.12, p2.body.z, p2.body.x + 0.12, p2.body.z + 0.14, 'knife', { immediate: true });
         }
         // Feed #3 into the Auto-Grinding Meat Grinder!
         if (world.kitchenPieces[3]) {
@@ -1390,15 +1650,15 @@
         engine.camState.zoom = engine.camState.wantZoom;
         stepFrame(1 / 30, false);
       } else if (demo === 'sinews') {
-        // Capture freshly severed Kitchen halves mid-180ms recoil with active 3D Verlet Sinew Strands & Skin-Tenting!
         cutscenes.skip();
         C.CUTSCENES.enabled = false;
         world.puzzlePieces.filter(q => !q.inContainer).slice(0, 3).forEach(q => tossPieceIntoContainer(q));
-        loops.slideToKitchen();
+        loops.slideToKitchen({ instant: true });
+        for (let k = 0; k < 3; k++) loops.dispenseNextBlock();
         for (let i = 0; i < 12; i++) stepFrame(1 / 30, true);
         if (world.kitchenPieces[0]) {
           const p0 = world.kitchenPieces[0];
-          loops.sliceKitchenAlongLine(p0.body.x - 1.4, p0.body.z - 1.4, p0.body.x + 1.4, p0.body.z + 1.4, 'scissors');
+          loops.sliceKitchenAlongLine(p0.body.x - 1.4, p0.body.z - 1.4, p0.body.x + 1.4, p0.body.z + 1.4, 'scissors', { immediate: true });
         }
         if (world.kitchenPieces[0]) {
           const pt = world.kitchenPieces[0];
@@ -1407,12 +1667,87 @@
         if (world.kitchenPieces[1]) {
           loops.feedMeatGrinder(world.kitchenPieces[1]);
         }
-        // Step 0.15s (right at peak 180ms micro-recoil stretch so all 3D Verlet sinew strands are taut & visible!)
         for (let i = 0; i < 5; i++) stepFrame(0.03, true);
         engine.camState.targetX = engine.camState.wantX;
         engine.camState.targetZ = engine.camState.wantZ;
         engine.camState.zoom = 1.12;
         stepFrame(0.01, false);
+      } else if (demo === 'phase2-grid') {
+        cutscenes.skip();
+        C.CUTSCENES.enabled = false;
+        world.puzzlePieces.filter(q => !q.inContainer).slice(0, 3).forEach(q => tossPieceIntoContainer(q));
+        loops.slideToKitchen({ instant: true });
+        for (let i = 0; i < 6; i++) stepFrame(1 / 30, true);
+        while (world.kitchenPieces.length < 12) {
+          loops.spawnKitchenPiece({
+            cells: [[0, 0], [1, 0], [0, 1]],
+            colorIdx: world.kitchenPieces.length % C.PALETTE.length,
+            isCut: world.kitchenPieces.length % 2 === 1,
+            traumaLevel: (world.kitchenPieces.length % 4) * 0.28
+          });
+        }
+        for (let i = 0; i < 30; i++) stepFrame(1 / 30, true);
+        engine.camState.targetX = engine.camState.wantX;
+        engine.camState.targetZ = engine.camState.wantZ;
+        engine.camState.zoom = 1.0;
+        stepFrame(1 / 30, false);
+      } else if (demo === 'p3-runin') {
+        // Phase 3 Visual Showcase: Fresh herd mid-sprint with stubby legs, pumping arms & dust puffs!
+        cutscenes.skip();
+        for (let i = 0; i < 16; i++) stepFrame(1 / 30, i < 15);
+      } else if (demo === 'p3-cutstage') {
+        // Phase 3 Visual Showcase: Pick-first close-up cutting stage with scared victim, crying bystanders & real 3D Scissors!
+        cutscenes.skip();
+        C.CUTSCENES.enabled = false;
+        for (let i = 0; i < 55; i++) stepFrame(1 / 30, true); // let herd finish running in
+        const victim = world.puzzlePieces.find(p => p.w >= 2 && p.h >= 2) || world.puzzlePieces.find(p => p.w >= 2 || p.h >= 2);
+        if (victim && cutStage) {
+          world.activeTool = 'scissors';
+          cutStage.enterPickMode('scissors');
+          cutStage.pickVictim(victim, world.puzzlePieces);
+          cutStage.beginSwipeCut(victim.wx, victim.wz - 1.2, victim.wx, victim.wz + 1.2, world.puzzlePieces);
+          for (let i = 0; i < 6; i++) stepFrame(1 / 30, true); // mid-chomp showing 3D orange scissors + arm clutch + crying bystanders!
+          engine.camState.targetX = engine.camState.wantX;
+          engine.camState.targetZ = engine.camState.wantZ;
+          engine.camState.zoom = engine.camState.wantZoom;
+          engine.camState.pitch = engine.camState.wantPitch;
+          syncHUD();
+          stepFrame(1 / 60, false);
+        }
+      } else if (demo === 'p3-drip') {
+        // Phase 3 Visual Showcase: Held cut block dripping chroma-juice splatters onto wooden tray & floor!
+        cutscenes.skip();
+        C.CUTSCENES.enabled = false;
+        for (let i = 0; i < 55; i++) stepFrame(1 / 30, true);
+        const multi = world.puzzlePieces.find(p => p.w >= 2 || p.h >= 2);
+        if (multi) {
+          commitPuzzlePieceSplit(multi, multi.wx, multi.wz - 1.1, multi.wx, multi.wz + 1.1, 'scissors');
+          const held = world.puzzlePieces.find(p => p.isCut);
+          if (held) {
+            ptr.dragPiece = held;
+            held.wy = 1.05;
+            held.scale = 1.0;
+            for (let i = 0; i < 36; i++) {
+              held.wx = -1.2 + (i / 36) * 3.6;
+              held.wz = -0.3 + Math.sin(i * 0.25) * 1.4;
+              stepFrame(1 / 30, i < 35);
+            }
+          }
+        }
+      } else if (demo === 'p3-kitchen') {
+        // Phase 3 Visual Showcase: Papa's Pizzeria Isolated Kitchen + On-Demand 1 Block + Trash Chute + Clean Board Sweeper!
+        cutscenes.skip();
+        C.CUTSCENES.enabled = false;
+        world.puzzlePieces.filter(q => !q.inContainer).slice(0, 4).forEach(q => tossPieceIntoContainer(q));
+        loops.slideToKitchen({ instant: true });
+        loops.dispenseNextBlock();
+        loops.dispenseNextBlock();
+        if (world.kitchenPieces[0]) loops.applyPointTool('mincer', world.kitchenPieces[0].body.x, world.kitchenPieces[0].body.z);
+        for (let i = 0; i < 20; i++) stepFrame(1 / 30, true);
+        engine.camState.targetX = engine.camState.wantX;
+        engine.camState.targetZ = engine.camState.wantZ;
+        engine.camState.zoom = 1.0;
+        stepFrame(1 / 30, false);
       } else if (demo === 'grinder-occluded') {
         cutscenes.skip();
         C.CUTSCENES.enabled = false;
@@ -1457,6 +1792,14 @@
           totalGround: world.grinder.totalGround
         },
         audioBus: BEM.Audio.getBusState(),
+        voiceStats: BEM.Audio.getVoiceStats ? BEM.Audio.getVoiceStats() : null,
+        viscera: engine.getVisceraStats ? engine.getVisceraStats() : null,
+        pickupDrip: engine.getPickupDripStats ? engine.getPickupDripStats() : null,
+        sceneRoots: engine.getSceneRootsVisible ? engine.getSceneRootsVisible() : null,
+        cutStage: cutStage ? cutStage.getState() : null,
+        iblEnabled: engine.state.iblEnabled,
+        toolMachine: loops.toolMachine ? loops.toolMachine.getActiveState() : null,
+        juice: juice ? juice.getState() : null,
         cutscene: cutscenes.isPlaying() ? cutscenes.current().id : null,
         preconditions: loops.checkPreconditions()
       }),
@@ -1467,23 +1810,65 @@
       skipCutscene: () => cutscenes.skip(),
       setTool: id => { world.activeTool = id; syncHUD(); },
       setOrbit: v => { world.orbitMode = !!v; syncHUD(); },
+      setMeatMode: m => (BEM.Phase2Contract ? BEM.Phase2Contract.setMeatRenderMode(m) : m),
+      audioHistory: n => (BEM.AudioBus ? BEM.AudioBus.getHistory(n || 40) : []),
       tossFirst: () => {
         const p = world.puzzlePieces.find(q => !q.inContainer);
         if (p) tossPieceIntoContainer(p);
       },
-      slideToKitchen: () => loops.slideToKitchen(),
-      slideToPuzzle: () => loops.slideToPuzzle(),
+      slideToKitchen: opts => loops.slideToKitchen(opts),
+      slideToPuzzle: opts => loops.slideToPuzzle(opts),
+      dispenseOne: () => loops.dispenseNextBlock(),
+      trashFirst: () => loops.trashKitchenPiece(),
+      cleanBoard: () => loops.cleanKitchenBoard(),
+      enterCutPick: (toolId = 'scissors') => {
+        world.activeTool = toolId;
+        return cutStage ? cutStage.enterPickMode(toolId) : false;
+      },
+      pickCutVictim: idx => {
+        const v = world.puzzlePieces[idx || 0];
+        return (cutStage && v) ? cutStage.pickVictim(v, world.puzzlePieces) : false;
+      },
+      swipeCutStage: () => {
+        if (!cutStage) return false;
+        const st = cutStage.getState();
+        const v = world.puzzlePieces.find(p => p.id === st.victimId);
+        return v ? cutStage.beginSwipeCut(v.wx, v.wz - 1.2, v.wx, v.wz + 1.2, world.puzzlePieces) : false;
+      },
+      holdDragPuzzle: (piece, wx, wz) => {
+        ptr.dragPiece = piece;
+        if (piece) { piece.wx = wx; piece.wz = wz; piece.wy = 1.0; }
+      },
       feedGrinder: () => loops.feedMeatGrinder(),
       sendKitchenToTray: () => loops.sendKitchenPieceToTray(),
       openBowl: () => loops.openFidgetBowl(),
-      sliceCenter: (toolId = 'knife') => {
+      sliceCenter: (toolId = 'knife', immediate = true) => {
         const kx = C.STATIONS.kitchenX;
-        return loops.sliceKitchenAlongLine(kx - 2.4, -1.6, kx + 2.4, 1.6, toolId);
+        return loops.sliceKitchenAlongLine(kx - 2.4, -1.6, kx + 2.4, 1.6, toolId, { immediate });
+      },
+      startScissorsCut: () => {
+        const p = world.kitchenPieces[0];
+        if (!p) return 0;
+        return loops.sliceKitchenAlongLine(p.body.x, p.body.z - 1.4, p.body.x, p.body.z + 1.4, 'scissors', { immediate: false });
+      },
+      startAxeCleave: () => {
+        const p = world.kitchenPieces[0];
+        if (!p) return 0;
+        return loops.sliceKitchenAlongLine(p.body.x, p.body.z - 1.4, p.body.x, p.body.z + 1.4, 'cleaver', { immediate: false });
+      },
+      abortTool: () => loops.abortActiveTool(),
+      spawnKitchenGridStress: count => {
+        while (world.kitchenPieces.length < count) {
+          loops.spawnKitchenPiece({ cells: [[0, 0], [1, 0]], colorIdx: world.kitchenPieces.length % C.PALETTE.length });
+        }
+        return world.kitchenPieces.length;
       },
       useToolCenter: toolId => {
         const p = world.kitchenPieces[0];
         return p ? loops.applyPointTool(toolId, p.body.x, p.body.z) : false;
       },
+      cutStage,
+      juice,
       loops,
       engine,
       world

@@ -42,6 +42,13 @@
       wantZoom: 1.0,
       shake: 0,
       shakeDecay: 8,
+      parallaxYaw: 0,
+      parallaxPitch: 0,
+      wantParallaxYaw: 0,
+      wantParallaxPitch: 0,
+      juiceShakeX: 0,
+      juiceShakeY: 0,
+      juiceRoll: 0,
       cutsceneLock: false,
       stationFrustumWidth: C.CAMERA.minVisibleWidthPuzzle,
       effectiveFrustumH: C.CAMERA.frustumSize
@@ -121,16 +128,34 @@
       trophyTiles: [],
       hintGuide: null,
       dragPreview: null,
-      activeTentPiece: null
+      activeTentPiece: null,
+      hoverTelegraph: null,
+      bladePose: null,
+      activeToolPose: null,
+      activeToolGrimeHex: '#ff9632',
+      chuteState: { lidOpen: 0, hoverProx: 0, gulpPulse: 0 },
+      sweeperState: { active: false, x: 10.15, progress: 0 },
+      iblEnabled: false
     };
 
     const refs = {
+      sceneRoots: null,
+      sceneSwitcher: null,
+      toolRig3D: null,
+      pickupDrip: null,
+      trashChuteGroup: null,
+      sweeperGroup: null,
       hemiLight: null,
       keyDirLight: null,
       keyDirTarget: null,
       kitchenSpotLight: null,
       kitchenSpotTarget: null,
       rimLight: null,
+      kitchenEnv: null,
+      kitchenLightingRig: null,
+      visceraSystem: null,
+      telegraphGroup: null,
+      bladePropGroup: null,
       trayGroup: null,
       trayInsetSurface: null,
       containerGroup: null,
@@ -426,16 +451,26 @@
         : BEM.PBR.createPieceSkinMaterial(piece.colorIdx);
       if (isCharred) outerSkinMat.userData.sharedMat = true;
 
-      // Material 1: 4-Layer Wet Meat Cross-Section (only rendered on Group 1 severed cut triangles!)
+      // Material 1: 4-Layer Wet Meat Cross-Section (per-piece on cut blocks for individual wetness clearcoat decay 0.06 -> 0.52!)
       const exposedMeatMat = isCharred
         ? BEM.PBR.getCharMaterial()
-        : BEM.PBR.getExposedMeatMaterial(piece.colorIdx);
-      exposedMeatMat.userData.sharedMat = true;
+        : (piece.isCut && BEM.PBR.createPieceExposedMeatMaterial
+          ? BEM.PBR.createPieceExposedMeatMaterial(piece.colorIdx)
+          : BEM.PBR.getExposedMeatMaterial(piece.colorIdx));
+      if (isCharred || !piece.isCut) exposedMeatMat.userData.sharedMat = true;
 
       const slabMesh = new THREE.Mesh(geo, [outerSkinMat, exposedMeatMat]);
       slabMesh.castShadow = true;
       slabMesh.receiveShadow = true;
       group.add(slabMesh);
+
+      // Phase 3: Real 3D Articulated Stubby Arms & Legs!
+      const baseHex = C.PALETTE[(piece.colorIdx || 0) % C.PALETTE.length];
+      let limbsGroup = null;
+      if (BEM.LimbsAnimP3 && BEM.LimbsAnimP3.buildLimbsGroup3D) {
+        limbsGroup = BEM.LimbsAnimP3.buildLimbsGroup3D(piece, baseHex);
+        if (limbsGroup) group.add(limbsGroup);
+      }
 
       // 1:1 Polygon-Matched Top-Cap Overlay (UV-locked bisected face + sub-surface bruises + scores)
       const topCanvas = document.createElement('canvas');
@@ -499,12 +534,15 @@
       const shadow = new THREE.Mesh(sGeo, sMat);
       shadow.position.y = 0.014;
       shadow.renderOrder = 1;
-      scene.add(shadow);
-      scene.add(group);
+      const roomKey = (piece.roomLocation === 'kitchen' || piece.body) ? 'kitchen' : 'puzzle';
+      const parentRoot = (refs.sceneRoots && refs.sceneRoots[roomKey]) ? refs.sceneRoots[roomKey] : scene;
+      parentRoot.add(shadow);
+      parentRoot.add(group);
 
       return {
         group,
         slabMesh,
+        limbsGroup,
         skinMat: outerSkinMat,
         meatMat: exposedMeatMat,
         partStats,
@@ -512,6 +550,7 @@
         topCanvas,
         topTex,
         shadow,
+        roomKey,
         depth: totalH,
         lastCapDraw: -1,
         capDirty: true,
@@ -522,8 +561,16 @@
     function destroyPieceVisual(vis) {
       if (!vis) return;
       if (webglOk && !vis.is2D) {
-        if (vis.group) { scene.remove(vis.group); disposeMeshTree(vis.group); }
-        if (vis.shadow) { scene.remove(vis.shadow); disposeMeshTree(vis.shadow); }
+        if (vis.group) {
+          if (vis.group.parent) vis.group.parent.remove(vis.group);
+          else scene.remove(vis.group);
+          disposeMeshTree(vis.group);
+        }
+        if (vis.shadow) {
+          if (vis.shadow.parent) vis.shadow.parent.remove(vis.shadow);
+          else scene.remove(vis.shadow);
+          disposeMeshTree(vis.shadow);
+        }
       }
     }
 
@@ -698,7 +745,11 @@
           if (s.age >= s.snapAt || span > 2.8) {
             s.snapped = true;
             s.retractAge = 0;
-            emitParticles(s.mx, s.my, s.mz, s.dropletHex, 2, { speed: 3.4, up: 3.2, size: 0.48, life: 0.42 });
+            if (refs.visceraSystem) {
+              refs.visceraSystem.burst(s.mx, s.my, s.mz, s.colorIdx || 0, 3, { speedMult: 0.72, up: 2.8, room: s.mx > 7 ? 'kitchen' : 'puzzle' });
+            } else {
+              emitParticles(s.mx, s.my, s.mz, s.dropletHex, 2, { speed: 3.4, up: 3.2, size: 0.48, life: 0.42 });
+            }
           }
         } else {
           // Whip retract toward surviving wall over 90ms
@@ -1001,6 +1052,12 @@
       const castIronMat = BEM.PBR.getMetalMaterial('#5c6670', { castIron: true });
       const brassMat = BEM.PBR.getMetalMaterial('#e3b24c', { roughness: 0.24, metalness: 0.85 });
 
+      // Phase 2: Procedural Offline Studio-Kitchen IBL (THREE.PMREMGenerator -> scene.environment)
+      if (BEM.ShadersVisceraP2 && BEM.ShadersVisceraP2.createKitchenEnvironment) {
+        refs.kitchenEnv = BEM.ShadersVisceraP2.createKitchenEnvironment(renderer, scene);
+        state.iblEnabled = !!(refs.kitchenEnv && refs.kitchenEnv.ok);
+      }
+
       // Phase 1.3: Real Shadow-Casting Rig (Hemisphere + 1024x1024 Directional + Warm Kitchen SpotLight + Rim)
       refs.hemiLight = new THREE.HemisphereLight('#fff6e8', '#70533e', 0.68);
       scene.add(refs.hemiLight);
@@ -1046,6 +1103,27 @@
       refs.rimLight.position.set(-5.5, 6.0, -5.5);
       scene.add(refs.rimLight);
 
+      // Phase 3: Papa's Pizzeria Discrete Station Scene Roots (ONLY active room renders -> huge mobile FPS boost!)
+      refs.sceneRoots = {
+        puzzle: new THREE.Group(),
+        kitchen: new THREE.Group(),
+        bowl: new THREE.Group()
+      };
+      refs.sceneRoots.puzzle.name = 'SceneRoot_Puzzle';
+      refs.sceneRoots.kitchen.name = 'SceneRoot_Kitchen';
+      refs.sceneRoots.bowl.name = 'SceneRoot_Bowl';
+      refs.sceneRoots.puzzle.visible = true;
+      refs.sceneRoots.kitchen.visible = false;
+      refs.sceneRoots.bowl.visible = false;
+      scene.add(refs.sceneRoots.puzzle);
+      scene.add(refs.sceneRoots.kitchen);
+      scene.add(refs.sceneRoots.bowl);
+
+      // Phase 2: Rim Back-Light Separation + Fresnel Volumetric Overhead Lamp Cone + Drifting Dust Motes
+      if (BEM.ShadersVisceraP2 && BEM.ShadersVisceraP2.createKitchenLightingRig) {
+        refs.kitchenLightingRig = BEM.ShadersVisceraP2.createKitchenLightingRig(refs.sceneRoots.kitchen, kx, C);
+      }
+
       // 1. Ceramic Tile Floor (receives soft shadows!)
       const floorGeo = new THREE.PlaneGeometry(78, 52);
       floorGeo.rotateX(-Math.PI / 2);
@@ -1059,40 +1137,16 @@
       floor.receiveShadow = true;
       scene.add(floor);
 
-      // 2. Wooden Puzzle Tray (x = 0)
+      // 2. Wooden Puzzle Tray (x = 0) -> Puzzle Scene Root
       refs.trayGroup = new THREE.Group();
-      scene.add(refs.trayGroup);
+      refs.sceneRoots.puzzle.add(refs.trayGroup);
       rebuildTrayMesh(state.trayN);
 
       refs.towerGroup = new THREE.Group();
       refs.towerGroup.position.set(-3.6, 0, -3.5);
-      scene.add(refs.towerGroup);
+      refs.sceneRoots.puzzle.add(refs.towerGroup);
 
-      // 3. Sliding Steel Rails + Room Partition Wall (x = 7.25)
-      for (const rz of [-0.95, 0.95]) {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.1, 0.14), steelMat);
-        rail.position.set(6.7, 0.05, rz);
-        rail.castShadow = true;
-        rail.receiveShadow = true;
-        scene.add(rail);
-      }
-      const wallMat = new THREE.MeshStandardMaterial({ color: '#e0cfb4', roughness: 0.85 });
-      const wallTop = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.85, 3.6), wallMat);
-      wallTop.position.set(7.25, 0.92, -3.55);
-      wallTop.castShadow = true;
-      wallTop.receiveShadow = true;
-      scene.add(wallTop);
-      const wallBot = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.85, 3.8), wallMat);
-      wallBot.position.set(7.25, 0.92, 3.65);
-      wallBot.castShadow = true;
-      wallBot.receiveShadow = true;
-      scene.add(wallBot);
-      const archLint = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.42, 3.6), steelMat);
-      archLint.position.set(7.25, 1.64, 0);
-      archLint.castShadow = true;
-      scene.add(archLint);
-
-      // 4. Slideable Stainless-Steel Container
+      // 3. Slideable Stainless-Steel Container -> Puzzle Scene Root
       refs.containerGroup = new THREE.Group();
       refs.containerGroup.position.set(state.containerX, 0, 0);
       const tubBase = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.18, 2.05), steelMat);
@@ -1127,9 +1181,9 @@
       refs.containerGroup.add(refs.containerLidPivot);
       refs.containerContentsGroup = new THREE.Group();
       refs.containerGroup.add(refs.containerContentsGroup);
-      scene.add(refs.containerGroup);
+      refs.sceneRoots.puzzle.add(refs.containerGroup);
 
-      // 5. Retractable Conveyor Belt
+      // 4. Retractable Conveyor Belt -> Puzzle Scene Root
       refs.conveyorGroup = new THREE.Group();
       refs.conveyorGroup.position.set(0, 0.04, -3.55);
       refs.conveyorGroup.visible = false;
@@ -1149,13 +1203,14 @@
       const switchBase = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.46), brassMat);
       switchBase.position.set(-4.3, 0.14, 0.35);
       refs.conveyorGroup.add(switchBase);
-      scene.add(refs.conveyorGroup);
+      refs.sceneRoots.puzzle.add(refs.conveyorGroup);
 
-      // 6. STATION B: THE KITCHEN (x = 13.5)
+      // 5. STATION B: ISOLATED KITCHEN SCENE ROOT (x = 13.5, hidden while solving puzzles!)
+      const kRoot = refs.sceneRoots.kitchen;
       const counter = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.22, 6.8), steelMat);
       counter.position.set(kx, -0.09, -0.2);
       counter.receiveShadow = true;
-      scene.add(counter);
+      kRoot.add(counter);
 
       // Phase 1.3: End-Grain Butcher Block + Persistent Viscous `decalCanvas` Overlay!
       refs.kitchenBoardSurface = BEM.PBR.createKitchenBoardSurface();
@@ -1173,7 +1228,7 @@
       cutBoard.position.set(kx, -0.08, 0);
       cutBoard.castShadow = true;
       cutBoard.receiveShadow = true;
-      scene.add(cutBoard);
+      kRoot.add(cutBoard);
 
       // Dedicated Persistent Viscous Fluid Decal Overlay (high clearcoat specular gloss!)
       const decalMat = new THREE.MeshPhysicalMaterial({
@@ -1195,110 +1250,122 @@
       refs.kitchenDecalMesh.position.set(kx, 0.014, 0);
       refs.kitchenDecalMesh.receiveShadow = true;
       refs.kitchenDecalMesh.renderOrder = 2;
-      scene.add(refs.kitchenDecalMesh);
+      kRoot.add(refs.kitchenDecalMesh);
 
       // Phase 1.3: Complete Articulated Multi-Part 3D Procedural Mincer!
       const gx = kx + C.GRINDER.xOffset;
       const gz = C.GRINDER.zPos;
       refs.grinderGroup = buildArticulatedMincerGroup(castIronMat, steelMat, brassMat, woodMat);
       refs.grinderGroup.position.set(gx, 0.02, gz);
-      scene.add(refs.grinderGroup);
+      kRoot.add(refs.grinderGroup);
+
+      // Phase 3: Interactive 3D Trash Chute + Clean Board Stainless Squeegee Sweeper!
+      if (BEM.SceneKitchenP3) {
+        if (BEM.SceneKitchenP3.buildTrashChuteGroup3D) {
+          refs.trashChuteGroup = BEM.SceneKitchenP3.buildTrashChuteGroup3D(steelMat, castIronMat);
+          refs.trashChuteGroup.position.set(
+            kx + BEM.SceneKitchenP3.CONFIG.CHUTE_X_OFFSET,
+            0.02,
+            BEM.SceneKitchenP3.CONFIG.CHUTE_Z_POS
+          );
+          kRoot.add(refs.trashChuteGroup);
+        }
+        if (BEM.SceneKitchenP3.buildSweeperBlade3D) {
+          refs.sweeperGroup = BEM.SceneKitchenP3.buildSweeperBlade3D(steelMat, woodMat);
+          refs.sweeperGroup.visible = false;
+          kRoot.add(refs.sweeperGroup);
+        }
+      }
 
       // Loop 6: Cast-Iron Hot Griddle
       refs.griddleMat = new THREE.MeshStandardMaterial({ color: '#3b2420', roughness: 0.65, metalness: 0.45 });
       const griddle = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.24, 1.5), refs.griddleMat);
       griddle.position.set(kx - 3.1, 0.12, -2.95);
-      griddle.castShadow = true;
       griddle.receiveShadow = true;
-      scene.add(griddle);
+      kRoot.add(griddle);
 
       // Loop 5: Blender / Juice Distillery
       const blenderBase = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 0.45, 16), steelMat);
       blenderBase.position.set(kx - 0.8, 0.22, -3.05);
-      blenderBase.castShadow = true;
-      scene.add(blenderBase);
+      kRoot.add(blenderBase);
       const jarMat = new THREE.MeshPhysicalMaterial({ color: '#d8f4ff', transparent: true, opacity: 0.36, roughness: 0.08, clearcoat: 1.0 });
       const jar = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.44, 1.1, 16), jarMat);
       jar.position.set(kx - 0.8, 0.96, -3.05);
-      scene.add(jar);
+      kRoot.add(jar);
       refs.blenderLiquidMesh = new THREE.Mesh(
         new THREE.CylinderGeometry(0.45, 0.4, 0.1, 14),
         new THREE.MeshPhysicalMaterial({ color: '#ff9632', roughness: 0.15, clearcoat: 0.9 })
       );
       refs.blenderLiquidMesh.position.set(kx - 0.8, 0.54, -3.05);
       refs.blenderLiquidMesh.visible = false;
-      scene.add(refs.blenderLiquidMesh);
+      kRoot.add(refs.blenderLiquidMesh);
 
       // Loop 3: Crazy Diner Shutter Window + Giant Block Critic
       const dinerFrame = new THREE.Mesh(new THREE.BoxGeometry(3.1, 2.2, 0.28), steelMat);
       dinerFrame.position.set(kx + 1.6, 1.1, -3.55);
-      dinerFrame.castShadow = true;
-      scene.add(dinerFrame);
+      kRoot.add(dinerFrame);
       refs.dinerShutter = new THREE.Mesh(new THREE.BoxGeometry(2.7, 1.85, 0.14), brassMat);
       refs.dinerShutter.position.set(kx + 1.6, 1.05, -3.4);
-      scene.add(refs.dinerShutter);
+      kRoot.add(refs.dinerShutter);
 
       refs.criticGroup = new THREE.Group();
       refs.criticGroup.position.set(kx + 1.6, 0.95, -4.35);
       const criticBody = new THREE.Mesh(new THREE.BoxGeometry(1.75, 1.5, 1.1), BEM.PBR.getSharedSkinMaterial(8));
-      criticBody.castShadow = true;
       refs.criticGroup.add(criticBody);
       refs.criticFaceMat = new THREE.MeshBasicMaterial({ map: BEM.Faces.getFaceTexture('critic', false, 0, 0), transparent: true });
       const criticFace = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.05), refs.criticFaceMat);
       criticFace.position.set(0, 0.08, 0.57);
       refs.criticGroup.add(criticFace);
       refs.criticGroup.visible = false;
-      scene.add(refs.criticGroup);
+      kRoot.add(refs.criticGroup);
 
       // Loop 7: Hydraulic Compactor & Trophy Wall
       const pressBase = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.25, 1.6), castIronMat);
-      pressBase.position.set(kx + 4.05, 0.12, -1.1);
-      pressBase.castShadow = true;
+      pressBase.position.set(kx + 4.05, 0.12, -1.65);
       pressBase.receiveShadow = true;
-      scene.add(pressBase);
+      kRoot.add(pressBase);
       for (const px of [-0.68, 0.68]) {
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.5, 10), steelMat);
-        post.position.set(kx + 4.05 + px, 1.35, -1.1);
-        post.castShadow = true;
-        scene.add(post);
+        post.position.set(kx + 4.05 + px, 1.35, -1.65);
+        kRoot.add(post);
       }
       refs.hydraulicRam = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.45, 1.36), brassMat);
-      refs.hydraulicRam.position.set(kx + 4.05, state.hydraulicY, -1.1);
-      refs.hydraulicRam.castShadow = true;
-      scene.add(refs.hydraulicRam);
+      refs.hydraulicRam.position.set(kx + 4.05, state.hydraulicY, -1.65);
+      kRoot.add(refs.hydraulicRam);
       refs.trophyWallGroup = new THREE.Group();
       refs.trophyWallGroup.position.set(kx + 4.2, 0.3, -3.45);
-      scene.add(refs.trophyWallGroup);
+      kRoot.add(refs.trophyWallGroup);
 
       // Loop 8: Mercy Patch-Up Bandage Mat
       const matMesh = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.08, 1.45), new THREE.MeshStandardMaterial({ color: '#d7f7e6', roughness: 0.6 }));
-      matMesh.position.set(kx + 3.9, 0.05, 1.45);
+      matMesh.position.set(kx + 3.9, 0.05, 1.85);
       matMesh.receiveShadow = true;
-      scene.add(matMesh);
+      kRoot.add(matMesh);
       const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.09, 0.16), new THREE.MeshBasicMaterial({ color: '#29b36b' }));
-      crossH.position.set(kx + 3.9, 0.055, 1.45);
-      scene.add(crossH);
+      crossH.position.set(kx + 3.9, 0.055, 1.85);
+      kRoot.add(crossH);
       const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.55), new THREE.MeshBasicMaterial({ color: '#29b36b' }));
-      crossV.position.set(kx + 3.9, 0.055, 1.45);
-      scene.add(crossV);
+      crossV.position.set(kx + 3.9, 0.055, 1.85);
+      kRoot.add(crossV);
 
-      // 7. STATION C: FIDGET PHYSICS BOWL (x = 25.5)
+      // 6. STATION C: ISOLATED FIDGET BOWL SCENE ROOT (x = 25.5)
+      const bRoot = refs.sceneRoots.bowl;
       const bx = C.STATIONS.bowlX;
       const ped = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.35, 0.3, 24), woodMat);
       ped.position.set(bx, 0.12, 0);
       ped.receiveShadow = true;
-      scene.add(ped);
+      bRoot.add(ped);
       const bowlGeo = new THREE.SphereGeometry(C.PHYSICS.bowlRadius, 24, 14, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55);
       const bowlMat = new THREE.MeshPhysicalMaterial({ color: '#d8f2ff', transparent: true, opacity: 0.30, roughness: 0.08, clearcoat: 1.0, side: THREE.DoubleSide });
       const bowl = new THREE.Mesh(bowlGeo, bowlMat);
       bowl.position.set(bx, 2.65, 0);
-      scene.add(bowl);
+      bRoot.add(bowl);
       const rim = new THREE.Mesh(new THREE.TorusGeometry(C.PHYSICS.bowlRadius * 0.99, 0.07, 10, 32), steelMat);
       rim.rotation.x = Math.PI / 2;
       rim.position.set(bx, 2.65 - C.PHYSICS.bowlRadius * Math.cos(Math.PI * 0.45), 0);
-      scene.add(rim);
+      bRoot.add(rim);
 
-      // 8. Pooled InstancedMeshes (all PBR!)
+      // 7. Pooled Mobile-Capped InstancedMeshes (castShadow disabled on tiny debris for 60fps mobile!)
       const pGeo = new THREE.SphereGeometry(0.105, 8, 6);
       const pMat = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.12, clearcoat: 1.0 });
       refs.juiceInst = new THREE.InstancedMesh(pGeo, pMat, C.PHYSICS.maxParticles);
@@ -1315,7 +1382,7 @@
       });
       refs.diceInst = new THREE.InstancedMesh(dGeo, dMat, C.PHYSICS.maxDiceCubes);
       refs.diceInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      refs.diceInst.castShadow = true;
+      refs.diceInst.castShadow = false;
       refs.diceInst.receiveShadow = true;
       refs.diceInst.count = 0;
       scene.add(refs.diceInst);
@@ -1330,16 +1397,16 @@
       const rMat = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.14, clearcoat: 1.0 });
       refs.ribbonInst = new THREE.InstancedMesh(rGeo, rMat, C.PHYSICS.maxRibbons);
       refs.ribbonInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      refs.ribbonInst.castShadow = true;
+      refs.ribbonInst.castShadow = false;
       refs.ribbonInst.receiveShadow = true;
       refs.ribbonInst.count = 0;
-      scene.add(refs.ribbonInst);
+      kRoot.add(refs.ribbonInst);
 
       const eGeo = new THREE.SphereGeometry(0.16, 10, 8);
       const eMat = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.12, clearcoat: 1.0 });
       refs.eyeInst = new THREE.InstancedMesh(eGeo, eMat, 32);
       refs.eyeInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      refs.eyeInst.castShadow = true;
+      refs.eyeInst.castShadow = false;
       refs.eyeInst.count = 0;
       scene.add(refs.eyeInst);
 
@@ -1351,6 +1418,10 @@
       scene.add(refs.previewGroup);
       refs.sweepGroup = new THREE.Group();
       scene.add(refs.sweepGroup);
+      refs.telegraphGroup = new THREE.Group();
+      scene.add(refs.telegraphGroup);
+      refs.bladePropGroup = new THREE.Group();
+      scene.add(refs.bladePropGroup);
     }
 
     function rebuildTrayMesh(n, trayStains = []) {
@@ -1465,6 +1536,99 @@
       refs.trophyWallGroup.add(tile);
     }
 
+    function emitViscera(x, y, z, colorIdx, count = 18, opts = {}) {
+      if (refs.visceraSystem) {
+        return refs.visceraSystem.burst(x, y, z, colorIdx || 0, count, opts);
+      }
+      const hex = C.PALETTE[(colorIdx || 0) % C.PALETTE.length];
+      emitParticles(x, y, z, hex, count, opts);
+      return count;
+    }
+
+    function setParallax(yawOff, pitchOff) {
+      camState.wantParallaxYaw = yawOff || 0;
+      camState.wantParallaxPitch = pitchOff || 0;
+    }
+
+    function setJuiceOffsets(ox, oy, roll) {
+      camState.juiceShakeX = ox || 0;
+      camState.juiceShakeY = oy || 0;
+      camState.juiceRoll = roll || 0;
+    }
+
+    function setHoverTelegraph(st) {
+      state.hoverTelegraph = st && st.active ? st : null;
+    }
+
+    function setBladePose(pose) {
+      state.bladePose = pose && pose.active !== false ? pose : null;
+      if (pose && pose.active !== false) {
+        pose3DTool({
+          visible: true,
+          tool: pose.tool || 'cleaver',
+          x: pose.x !== undefined ? pose.x : C.STATIONS.kitchenX,
+          y: pose.liftY !== undefined ? pose.liftY : 0.65,
+          z: pose.z || 0,
+          angle: pose.angle || 0,
+          openRad: pose.openRad !== undefined ? pose.openRad : 0.25,
+          rollRad: pose.wobbleRad || 0,
+          scale: pose.scale || 1.0
+        });
+      } else if (!state.activeToolPose || !state.activeToolPose.fromCutStage) {
+        pose3DTool(null);
+      }
+    }
+
+    function pose3DTool(pose) {
+      if (!pose || pose.visible === false) {
+        state.activeToolPose = null;
+        if (refs.toolRig3D) refs.toolRig3D.hideAll();
+        return;
+      }
+      state.activeToolPose = pose;
+      if (refs.toolRig3D) refs.toolRig3D.poseTool(pose);
+    }
+
+    function set3DToolGrime(toolId, colorHex, level = 0.92) {
+      if (colorHex) state.activeToolGrimeHex = colorHex;
+      if (refs.toolRig3D) refs.toolRig3D.setToolGrime(toolId, colorHex, level);
+    }
+
+    function updatePickupDrip(piece, dt, room, worldRef) {
+      if (refs.pickupDrip && piece) {
+        refs.pickupDrip.updateHeldPiece(piece, dt, room, worldRef);
+      }
+    }
+
+    function getPickupDripStats() {
+      return refs.pickupDrip ? refs.pickupDrip.getStats() : { activeDrips: 0, totalDripped: 0, totalSplatted: 0, floorStainCount: 0, drawCalls: 0 };
+    }
+
+    function switchScene(stationName, opts = {}) {
+      if (refs.sceneSwitcher) {
+        return refs.sceneSwitcher.switchTo(stationName, opts);
+      }
+      setStationFraming(stationName);
+      return true;
+    }
+
+    function getSceneRootsVisible() {
+      if (refs.sceneRoots) {
+        return {
+          puzzle: !!refs.sceneRoots.puzzle.visible,
+          kitchen: !!refs.sceneRoots.kitchen.visible,
+          bowl: !!refs.sceneRoots.bowl.visible,
+          active: refs.sceneSwitcher ? refs.sceneSwitcher.getActiveRootName() : 'puzzle'
+        };
+      }
+      const act = refs.sceneSwitcher ? refs.sceneSwitcher.getActiveRootName() : 'puzzle';
+      return { puzzle: act === 'puzzle', kitchen: act === 'kitchen', bowl: act === 'bowl', active: act };
+    }
+
+    function getVisceraStats() {
+      return refs.visceraSystem ? refs.visceraSystem.getStats() : { activeCount: 0, capacity: 0, drawCalls: 0 };
+    }
+
     function emitParticles(x, y, z, colorHex, count = 14, opts = {}) {
       const speed = opts.speed || 4.2;
       const up = opts.up || 4.8;
@@ -1545,19 +1709,24 @@
         camState.zoom += (camState.wantZoom - camState.zoom) * k;
       }
       camState.shake = Math.max(0, camState.shake - camState.shake * camState.shakeDecay * dt);
+      camState.parallaxYaw += (camState.wantParallaxYaw - camState.parallaxYaw) * Math.min(1, dt * 7.5);
+      camState.parallaxPitch += (camState.wantParallaxPitch - camState.parallaxPitch) * Math.min(1, dt * 7.5);
       if (!webglOk || !camera) return;
 
-      const sx = camState.shake > 0.002 ? (Math.random() - 0.5) * camState.shake : 0;
-      const sy = camState.shake > 0.002 ? (Math.random() - 0.5) * camState.shake : 0;
+      const sx = (camState.shake > 0.002 ? (Math.random() - 0.5) * camState.shake : 0) + (camState.juiceShakeX || 0);
+      const sy = (camState.shake > 0.002 ? (Math.random() - 0.5) * camState.shake : 0) + (camState.juiceShakeY || 0);
+      const effYaw = camState.yaw + (camState.cutsceneLock ? 0 : camState.parallaxYaw);
+      const effPitch = Math.max(C.CAMERA.minPitch, Math.min(C.CAMERA.maxPitch, camState.pitch + (camState.cutsceneLock ? 0 : camState.parallaxPitch)));
       const dist = C.CAMERA.distance;
-      const horiz = Math.cos(camState.pitch) * dist;
-      const cy = Math.sin(camState.pitch) * dist;
+      const horiz = Math.cos(effPitch) * dist;
+      const cy = Math.sin(effPitch) * dist;
       camera.position.set(
-        camState.targetX + Math.sin(camState.yaw) * horiz + sx,
+        camState.targetX + Math.sin(effYaw) * horiz + sx,
         camState.targetY + cy + sy,
-        camState.targetZ + Math.cos(camState.yaw) * horiz
+        camState.targetZ + Math.cos(effYaw) * horiz
       );
       camera.lookAt(camState.targetX, camState.targetY, camState.targetZ);
+      if (camState.juiceRoll) camera.rotation.z += camState.juiceRoll;
       camera.zoom = camState.zoom;
       camera.updateProjectionMatrix();
 
@@ -1617,6 +1786,35 @@
 
     function stepAndRender(dt, worldView, skipRender = false) {
       stepSimOnly(dt);
+
+      // Phase 3: Step Papa's Pizzeria discrete scene curtain + active picked-up gravity drips!
+      if (refs.sceneSwitcher) {
+        refs.sceneSwitcher.update(dt, worldView);
+      }
+      if (refs.pickupDrip) {
+        refs.pickupDrip.step(dt, worldView);
+      }
+
+      // Phase 2: Step single-draw-call GPU Instanced Viscera & stamp landing droplets onto persistent decalCanvas!
+      if (refs.visceraSystem) {
+        refs.visceraSystem.update(dt, {
+          onLand(x, z, colorHex, radius) {
+            if (worldView && worldView.addKitchenPuddle) {
+              worldView.addKitchenPuddle(x, z, colorHex, Math.max(0.14, radius));
+            }
+          }
+        });
+      }
+      if (refs.kitchenLightingRig) {
+        refs.kitchenLightingRig.update(dt, state.shaderTime, worldView ? worldView.activeStation : 'puzzle');
+      }
+      if (BEM.ShadersVisceraP2 && BEM.ShadersVisceraP2.syncPieceShaderUniforms && worldView) {
+        const kp = worldView.kitchenPieces;
+        if (kp) for (let i = 0; i < kp.length; i++) BEM.ShadersVisceraP2.syncPieceShaderUniforms(kp[i], state.shaderTime);
+        const pp = worldView.puzzlePieces;
+        if (pp) for (let i = 0; i < pp.length; i++) BEM.ShadersVisceraP2.syncPieceShaderUniforms(pp[i], state.shaderTime);
+      }
+
       if (skipRender) return;
 
       if (worldView && worldView.kitchenPuddlesDirty) {
@@ -1818,6 +2016,63 @@
           refs.hintGroup.add(bar);
         }
 
+        // Phase 2: Diegetic Tool Hover Telegraphing & Axe Ballistic Blade Prop
+        if (refs.telegraphGroup) {
+          while (refs.telegraphGroup.children.length) disposeMeshTree(refs.telegraphGroup.children.pop());
+          const ht = state.hoverTelegraph;
+          if (ht && ht.active) {
+            if (ht.kind === 'scissors_seam' || ht.kind === 'cleaver_band') {
+              const targetPiece = worldView && worldView.kitchenPieces
+                ? worldView.kitchenPieces.find(p => p.id === ht.blockId)
+                : null;
+              if (targetPiece && targetPiece.body) {
+                const isBand = ht.kind === 'cleaver_band';
+                const tremb = isBand ? 0 : Math.sin(state.shaderTime * 48) * 0.035;
+                const bar = new THREE.Mesh(
+                  new THREE.BoxGeometry(1.45, 0.05, isBand ? 0.14 : 0.05),
+                  new THREE.MeshBasicMaterial({
+                    color: isBand ? (ht.colorHex || '#f59e0b') : '#ffffff',
+                    transparent: true,
+                    opacity: isBand ? (ht.pulseAlpha || 0.65) : 0.85
+                  })
+                );
+                bar.position.set(targetPiece.body.x + tremb, (targetPiece.body.y || 0.04) + 0.58, targetPiece.body.z);
+                bar.rotation.y = -(ht.angle || 0);
+                refs.telegraphGroup.add(bar);
+              }
+            }
+            if (ht.hopperGlow > 0.02 && refs.grinderGroup) {
+              const gx = C.STATIONS.kitchenX + C.GRINDER.xOffset;
+              const gz = C.GRINDER.zPos;
+              const ring = new THREE.Mesh(
+                new THREE.RingGeometry(0.42, 0.64 + ht.hopperGlow * 0.16, 20),
+                new THREE.MeshBasicMaterial({ color: '#ffae33', transparent: true, opacity: 0.35 + ht.hopperGlow * 0.5, side: THREE.DoubleSide })
+              );
+              ring.rotation.x = -Math.PI / 2;
+              ring.position.set(gx - 0.04, 1.56, gz);
+              refs.telegraphGroup.add(ring);
+              refs.grinderGroup.position.x = gx + Math.sin(state.shaderTime * 62) * 0.035 * (ht.hopperRumble || 0);
+            }
+          } else if (refs.grinderGroup) {
+            refs.grinderGroup.position.x = C.STATIONS.kitchenX + C.GRINDER.xOffset;
+          }
+        }
+        if (refs.bladePropGroup) {
+          while (refs.bladePropGroup.children.length) disposeMeshTree(refs.bladePropGroup.children.pop());
+          const bp = state.bladePose;
+          if (bp && bp.tool === 'cleaver' && (bp.shadowDarkness || 0) > 0.05) {
+            // Strike ground shadow beneath the real articulated 3D Cleaver model!
+            const sh = new THREE.Mesh(
+              new THREE.PlaneGeometry(1.1, 0.28),
+              new THREE.MeshBasicMaterial({ color: '#1a0e08', transparent: true, opacity: Math.min(0.65, bp.shadowDarkness * 0.6), depthWrite: false })
+            );
+            sh.rotation.x = -Math.PI / 2;
+            sh.rotation.z = bp.angle || 0;
+            sh.position.set(bp.x || C.STATIONS.kitchenX, 0.02, bp.z || 0);
+            refs.bladePropGroup.add(sh);
+          }
+        }
+
         renderer.render(scene, camera);
         state.drawCalls = renderer.info && renderer.info.render ? renderer.info.render.calls : 0;
       } else if (ctx2d) {
@@ -1883,178 +2138,175 @@
         ctx.closePath(); ctx.fill(); ctx.stroke();
       };
 
-      if (state.conveyorReveal > 0.05) {
-        drawPrism2D(0, -3.55, 8.0, 1.1, 0, 0.16, '#48505c', '#2e343d', '#242930');
-      }
+      const activeStation = (wv && wv.activeStation) || (refs.sceneSwitcher ? refs.sceneSwitcher.getActiveRootName() : 'puzzle');
 
-      // Wooden Puzzle Tray
-      const outer = C.BOARD.insetWorld + C.BOARD.railWidth * 2;
-      drawPrism2D(0, 0, outer, outer, 0, 0.36, '#cc9558', '#8c5628', '#75461e');
-      drawPrism2D(0, 0, C.BOARD.insetWorld, C.BOARD.insetWorld, 0.14, 0.14, '#e3b57d', '#b88246', '#9a6330');
-      const cs = state.trayCellSize, h = C.BOARD.insetWorld * 0.5;
-      ctx.strokeStyle = 'rgba(92,50,18,0.45)'; ctx.lineWidth = 2;
-      for (let i = 1; i < state.trayN; i++) {
-        const o = -h + i * cs;
-        let a = proj(o, 0.14, -h), b = proj(o, 0.14, h);
-        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-        a = proj(-h, 0.14, o); b = proj(h, 0.14, o);
-        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-      }
-
-      if (wv && wv.trayStains) {
-        for (const st of wv.trayStains) {
-          const sp = proj(st.x, 0.15, st.z);
-          const rr = Math.max(8, st.radius * scale * 0.72);
-          ctx.save();
-          ctx.globalAlpha = 0.24 + (st.wetness || 0) * 0.28;
-          ctx.fillStyle = st.colorHex || '#ff9632';
-          ctx.beginPath(); ctx.ellipse(sp[0], sp[1], rr, rr * sinP, 0, 0, Math.PI * 2); ctx.fill();
-          ctx.restore();
+      // Papa's Pizzeria Discrete 2D Scene Rendering: ONLY draw active station!
+      if (activeStation === 'puzzle') {
+        if (state.conveyorReveal > 0.05) {
+          drawPrism2D(0, -3.55, 8.0, 1.1, 0, 0.16, '#48505c', '#2e343d', '#242930');
         }
-      }
 
-      // Rails + Partition Wall
-      drawPrism2D(6.7, -0.95, 7.2, 0.14, 0, 0.1, '#c3cfd9', '#7f8f9f', '#6b7b8c');
-      drawPrism2D(6.7, 0.95, 7.2, 0.14, 0, 0.1, '#c3cfd9', '#7f8f9f', '#6b7b8c');
-      drawPrism2D(7.25, -3.55, 0.36, 3.6, 0, 1.45, '#e2d2b8', '#bda98b', '#9e896a');
-      drawPrism2D(7.25, 3.65, 0.36, 3.8, 0, 1.45, '#e2d2b8', '#bda98b', '#9e896a');
-      drawPrism2D(7.25, 0, 0.44, 3.5, 1.18, 1.48, '#ccd6e0', '#8b9ba9', '#5f6f7e');
-
-      // Container
-      drawPrism2D(state.containerX, 0, 1.48, 2.05, 0, 0.86, '#d9e3ec', '#8f9fad', '#5b6c7c');
-      drawPrism2D(state.containerX, 0, 1.18, 1.72, 0.68, 0.68, '#697887', '#4e5c69', '#4a5765');
-      drawPrism2D(state.containerX + 0.84, 0, 0.16, 1.05, 0.45, 0.66, '#f0c45d', '#a5791e', '#7c5912');
-      const ledCol = state.containerCount > 0 ? '#36db7a' : '#9aa4ae';
-      drawPrism2D(state.containerX, 1.04, 0.40, 0.12, 0.74, 0.86, ledCol, ledCol, '#2e3a46');
-
-      // Station B: Kitchen Counter + End-Grain Checkerboard Butcher Block!
-      const kx = C.STATIONS.kitchenX;
-      drawPrism2D(kx, -0.2, 10.0, 6.8, 0, 0.08, '#ced8e2', '#8e9eab', '#6f808f');
-      drawPrism2D(kx, 0, C.PHYSICS.boardHalfW * 2, C.PHYSICS.boardHalfD * 2, 0.05, 0.16, '#cfa068', '#8a5828', '#6e4318');
-      // End-grain checkerboard grid detail on butcher block
-      const bhw = C.PHYSICS.boardHalfW, bhd = C.PHYSICS.boardHalfD;
-      const egCols = 8, egRows = 6;
-      const egTones = ['#ddb27c', '#c89258', '#bd854b', '#e2bb86'];
-      for (let r = 0; r < egRows; r++) {
-        for (let c = 0; c < egCols; c++) {
-          const x0 = kx - bhw + (c / egCols) * bhw * 2;
-          const x1 = kx - bhw + ((c + 1) / egCols) * bhw * 2;
-          const z0 = -bhd + (r / egRows) * bhd * 2;
-          const z1 = -bhd + ((r + 1) / egRows) * bhd * 2;
-          const p0 = proj(x0, 0.162, z0), p1 = proj(x1, 0.162, z0), p2 = proj(x1, 0.162, z1), p3 = proj(x0, 0.162, z1);
-          ctx.fillStyle = egTones[(r * 3 + c + ((r + c) % 2)) % egTones.length];
-          ctx.beginPath();
-          ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.lineTo(p3[0], p3[1]);
-          ctx.closePath(); ctx.fill();
+        // Wooden Puzzle Tray
+        const outer = C.BOARD.insetWorld + C.BOARD.railWidth * 2;
+        drawPrism2D(0, 0, outer, outer, 0, 0.36, '#cc9558', '#8c5628', '#75461e');
+        drawPrism2D(0, 0, C.BOARD.insetWorld, C.BOARD.insetWorld, 0.14, 0.14, '#e3b57d', '#b88246', '#9a6330');
+        const cs = state.trayCellSize, h = C.BOARD.insetWorld * 0.5;
+        ctx.strokeStyle = 'rgba(92,50,18,0.45)'; ctx.lineWidth = 2;
+        for (let i = 1; i < state.trayN; i++) {
+          const o = -h + i * cs;
+          let a = proj(o, 0.14, -h), b = proj(o, 0.14, h);
+          ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+          a = proj(-h, 0.14, o); b = proj(h, 0.14, o);
+          ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
         }
-      }
 
-      // Warm Overhead Kitchen SpotLight Glow Pool on Butcher Block
-      const spotC = proj(kx + 0.2, 0.17, 0);
-      const spotG = ctx.createRadialGradient(spotC[0], spotC[1], 10, spotC[0], spotC[1], scale * 4.4);
-      spotG.addColorStop(0, 'rgba(255,244,214,0.22)');
-      spotG.addColorStop(0.65, 'rgba(255,232,188,0.06)');
-      spotG.addColorStop(1, 'rgba(25,14,8,0.16)');
-      ctx.fillStyle = spotG;
-      ctx.fillRect(0, 0, cw, ch);
-
-      // Persistent Viscous Drying Puddles (wet gloss -> dark matte over 3s)
-      if (wv && wv.kitchenPuddles) {
-        for (const pd of wv.kitchenPuddles) {
-          const sp = proj(pd.x, 0.17, pd.z);
-          const wet = Math.max(0, Math.min(1, pd.wetness || 0));
-          const rr = Math.max(8, pd.radius * (0.86 + wet * 0.18) * scale * 0.75);
-          const rawRgb = BEM.PBR.hexToRgb(pd.colorHex || '#ff9632');
-          const dryRgb = BEM.PBR.mixRgb(BEM.PBR.mixRgb(rawRgb, [28, 16, 12], 0.45), rawRgb, wet);
-          ctx.save();
-          ctx.globalAlpha = pd.isBurn ? 0.48 : (0.28 + wet * 0.46);
-          ctx.fillStyle = BEM.PBR.rgbStr(dryRgb);
-          ctx.beginPath(); ctx.ellipse(sp[0], sp[1], rr, rr * sinP, 0, 0, Math.PI * 2); ctx.fill();
-          if (!pd.isBurn && wet > 0.14) {
-            ctx.fillStyle = `rgba(255,255,255,${(wet * 0.78).toFixed(2)})`;
-            ctx.beginPath(); ctx.ellipse(sp[0] - rr * 0.26, sp[1] - rr * 0.22 * sinP, rr * 0.26, rr * 0.11 * sinP, -0.35, 0, Math.PI * 2); ctx.fill();
+        if (wv && wv.trayStains) {
+          for (const st of wv.trayStains) {
+            const sp = proj(st.x, 0.15, st.z);
+            const rr = Math.max(8, st.radius * scale * 0.72);
+            ctx.save();
+            ctx.globalAlpha = 0.24 + (st.wetness || 0) * 0.28;
+            ctx.fillStyle = st.colorHex || '#ff9632';
+            ctx.beginPath(); ctx.ellipse(sp[0], sp[1], rr, rr * sinP, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.restore();
           }
-          ctx.restore();
         }
-      }
 
-      // Articulated Multi-Part 3D Mincer (Base + Ribbed Cast-Iron Barrel + Flared Funnel Hopper + Perforated Die-Plate + Rotating Crank!)
-      const gx = kx + C.GRINDER.xOffset, gz = C.GRINDER.zPos;
-      const gJob = wv && wv.grinder && wv.grinder.activeJob;
-      const augAng = (wv && wv.grinder && wv.grinder.augerAngle) || 0;
-      // Pedestal & ribbed barrel
-      drawPrism2D(gx, gz, 1.12, 0.92, 0.06, 0.24, '#6e7a86', '#46505a', '#2e363e');
-      drawPrism2D(gx + 0.08, gz, 1.18, 0.74, 0.24, 0.86, '#7b8794', '#4d5863', '#313942');
-      // Flared lathe bell hopper
-      const hopBot = proj(gx - 0.04, 0.86, gz), hopTop = proj(gx - 0.04, 1.48, gz);
-      ctx.fillStyle = '#dce6ef'; ctx.strokeStyle = '#52606e'; ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(hopBot[0] - scale * 0.24, hopBot[1]);
-      ctx.lineTo(hopTop[0] - scale * 0.56, hopTop[1]);
-      ctx.lineTo(hopTop[0] + scale * 0.56, hopTop[1]);
-      ctx.lineTo(hopBot[0] + scale * 0.24, hopBot[1]);
-      ctx.closePath(); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = gJob ? gJob.colorHex : '#232a32';
-      ctx.beginPath(); ctx.ellipse(hopTop[0], hopTop[1], scale * 0.52, scale * 0.22, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      // Perforated front die-plate (+X face)
-      const dieC = proj(gx + 0.76, 0.56, gz);
-      ctx.fillStyle = '#b9c6d2'; ctx.strokeStyle = '#3a444e'; ctx.lineWidth = 2.2;
-      ctx.beginPath(); ctx.ellipse(dieC[0], dieC[1], scale * 0.22, scale * 0.30, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#181e24';
-      for (let hIdx = 0; hIdx < 7; hIdx++) {
-        const ha = (hIdx / 6) * Math.PI * 2;
-        const hr = hIdx === 6 ? 0 : scale * 0.12;
-        ctx.beginPath(); ctx.arc(dieC[0] + Math.cos(ha) * hr * 0.7, dieC[1] + Math.sin(ha) * hr, Math.max(1.6, scale * 0.032), 0, Math.PI * 2); ctx.fill();
-      }
-      // Articulated Rotating Rear Crank Arm + Wooden Handle!
-      const crankHub = proj(gx - 0.62, 0.56, gz);
-      const crankTip = proj(gx - 0.76, 0.56 + Math.cos(augAng) * 0.56, gz + Math.sin(augAng) * 0.56);
-      const handleTip = proj(gx - 1.12, 0.56 + Math.cos(augAng) * 0.56, gz + Math.sin(augAng) * 0.56);
-      ctx.strokeStyle = '#4e5862'; ctx.lineWidth = Math.max(4, scale * 0.11); ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(crankHub[0], crankHub[1]); ctx.lineTo(crankTip[0], crankTip[1]); ctx.stroke();
-      ctx.strokeStyle = '#b87638'; ctx.lineWidth = Math.max(5, scale * 0.14);
-      ctx.beginPath(); ctx.moveTo(crankTip[0], crankTip[1]); ctx.lineTo(handleTip[0], handleTip[1]); ctx.stroke();
-      // Live extruding noodles from die holes while active
-      if (gJob) {
-        ctx.strokeStyle = gJob.colorHex;
-        ctx.lineWidth = Math.max(3, scale * 0.075);
-        for (let s = -1; s <= 1; s++) {
-          const nEnd = proj(gx + 1.16, 0.18, gz + s * 0.18);
-          ctx.beginPath();
-          ctx.moveTo(dieC[0], dieC[1] + s * 4);
-          ctx.quadraticCurveTo((dieC[0] + nEnd[0]) * 0.5, dieC[1] + 2, nEnd[0], nEnd[1]);
-          ctx.stroke();
+        // Container Station on right edge of Puzzle Scene
+        drawPrism2D(state.containerX, 0, 1.48, 2.05, 0, 0.86, '#d9e3ec', '#8f9fad', '#5b6c7c');
+        drawPrism2D(state.containerX, 0, 1.18, 1.72, 0.68, 0.68, '#697887', '#4e5c69', '#4a5765');
+        drawPrism2D(state.containerX + 0.84, 0, 0.16, 1.05, 0.45, 0.66, '#f0c45d', '#a5791e', '#7c5912');
+        const ledCol = state.containerCount > 0 ? '#36db7a' : '#9aa4ae';
+        drawPrism2D(state.containerX, 1.04, 0.40, 0.12, 0.74, 0.86, ledCol, ledCol, '#2e3a46');
+      } else if (activeStation === 'kitchen') {
+        // Station B: Isolated Kitchen Counter + End-Grain Checkerboard Butcher Block!
+        const kx = C.STATIONS.kitchenX;
+        drawPrism2D(kx, -0.2, 10.0, 6.8, 0, 0.08, '#ced8e2', '#8e9eab', '#6f808f');
+        drawPrism2D(kx, 0, C.PHYSICS.boardHalfW * 2, C.PHYSICS.boardHalfD * 2, 0.05, 0.16, '#cfa068', '#8a5828', '#6e4318');
+        const bhw = C.PHYSICS.boardHalfW, bhd = C.PHYSICS.boardHalfD;
+        const egCols = 8, egRows = 6;
+        const egTones = ['#ddb27c', '#c89258', '#bd854b', '#e2bb86'];
+        for (let r = 0; r < egRows; r++) {
+          for (let c = 0; c < egCols; c++) {
+            const x0 = kx - bhw + (c / egCols) * bhw * 2;
+            const x1 = kx - bhw + ((c + 1) / egCols) * bhw * 2;
+            const z0 = -bhd + (r / egRows) * bhd * 2;
+            const z1 = -bhd + ((r + 1) / egRows) * bhd * 2;
+            const p0 = proj(x0, 0.162, z0), p1 = proj(x1, 0.162, z0), p2 = proj(x1, 0.162, z1), p3 = proj(x0, 0.162, z1);
+            ctx.fillStyle = egTones[(r * 3 + c + ((r + c) % 2)) % egTones.length];
+            ctx.beginPath();
+            ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.lineTo(p3[0], p3[1]);
+            ctx.closePath(); ctx.fill();
+          }
         }
-      }
 
-      if (wv && wv.grinder && wv.grinder.ribbons) {
-        for (const r of wv.grinder.ribbons) {
-          const p1 = proj(r.x - Math.cos(r.rotY) * r.len * 0.5, 0.18, r.z - Math.sin(r.rotY) * r.len * 0.5);
-          const p2 = proj(r.x + Math.cos(r.rotY) * r.len * 0.5, 0.18, r.z + Math.sin(r.rotY) * r.len * 0.5);
-          ctx.strokeStyle = r.colorHex || '#ff9632';
-          ctx.lineWidth = Math.max(4, scale * 0.11);
-          ctx.lineCap = 'round';
-          ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
+        const spotC = proj(kx + 0.2, 0.17, 0);
+        const spotG = ctx.createRadialGradient(spotC[0], spotC[1], 10, spotC[0], spotC[1], scale * 4.4);
+        spotG.addColorStop(0, 'rgba(255,244,214,0.22)');
+        spotG.addColorStop(0.65, 'rgba(255,232,188,0.06)');
+        spotG.addColorStop(1, 'rgba(25,14,8,0.16)');
+        ctx.fillStyle = spotG;
+        ctx.fillRect(0, 0, cw, ch);
+
+        if (wv && wv.kitchenPuddles) {
+          for (const pd of wv.kitchenPuddles) {
+            const sp = proj(pd.x, 0.17, pd.z);
+            const wet = Math.max(0, Math.min(1, pd.wetness || 0));
+            const rr = Math.max(8, pd.radius * (0.86 + wet * 0.18) * scale * 0.75);
+            const rawRgb = BEM.PBR.hexToRgb(pd.colorHex || '#ff9632');
+            const dryRgb = BEM.PBR.mixRgb(BEM.PBR.mixRgb(rawRgb, [28, 16, 12], 0.45), rawRgb, wet);
+            ctx.save();
+            ctx.globalAlpha = pd.isBurn ? 0.48 : (0.28 + wet * 0.46);
+            ctx.fillStyle = BEM.PBR.rgbStr(dryRgb);
+            ctx.beginPath(); ctx.ellipse(sp[0], sp[1], rr, rr * sinP, 0, 0, Math.PI * 2); ctx.fill();
+            if (!pd.isBurn && wet > 0.14) {
+              ctx.fillStyle = `rgba(255,255,255,${(wet * 0.78).toFixed(2)})`;
+              ctx.beginPath(); ctx.ellipse(sp[0] - rr * 0.26, sp[1] - rr * 0.22 * sinP, rr * 0.26, rr * 0.11 * sinP, -0.35, 0, Math.PI * 2); ctx.fill();
+            }
+            ctx.restore();
+          }
         }
+
+        // Articulated Multi-Part 3D Mincer
+        const gx = kx + C.GRINDER.xOffset, gz = C.GRINDER.zPos;
+        const gJob = wv && wv.grinder && wv.grinder.activeJob;
+        const augAng = (wv && wv.grinder && wv.grinder.augerAngle) || 0;
+        drawPrism2D(gx, gz, 1.12, 0.92, 0.06, 0.24, '#6e7a86', '#46505a', '#2e363e');
+        drawPrism2D(gx + 0.08, gz, 1.18, 0.74, 0.24, 0.86, '#7b8794', '#4d5863', '#313942');
+        const hopBot = proj(gx - 0.04, 0.86, gz), hopTop = proj(gx - 0.04, 1.48, gz);
+        ctx.fillStyle = '#dce6ef'; ctx.strokeStyle = '#52606e'; ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(hopBot[0] - scale * 0.24, hopBot[1]);
+        ctx.lineTo(hopTop[0] - scale * 0.56, hopTop[1]);
+        ctx.lineTo(hopTop[0] + scale * 0.56, hopTop[1]);
+        ctx.lineTo(hopBot[0] + scale * 0.24, hopBot[1]);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = gJob ? gJob.colorHex : '#232a32';
+        ctx.beginPath(); ctx.ellipse(hopTop[0], hopTop[1], scale * 0.52, scale * 0.22, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        const dieC = proj(gx + 0.76, 0.56, gz);
+        ctx.fillStyle = '#b9c6d2'; ctx.strokeStyle = '#3a444e'; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.ellipse(dieC[0], dieC[1], scale * 0.22, scale * 0.30, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#181e24';
+        for (let hIdx = 0; hIdx < 7; hIdx++) {
+          const ha = (hIdx / 6) * Math.PI * 2;
+          const hr = hIdx === 6 ? 0 : scale * 0.12;
+          ctx.beginPath(); ctx.arc(dieC[0] + Math.cos(ha) * hr * 0.7, dieC[1] + Math.sin(ha) * hr, Math.max(1.6, scale * 0.032), 0, Math.PI * 2); ctx.fill();
+        }
+        const crankHub = proj(gx - 0.62, 0.56, gz);
+        const crankTip = proj(gx - 0.76, 0.56 + Math.cos(augAng) * 0.56, gz + Math.sin(augAng) * 0.56);
+        const handleTip = proj(gx - 1.12, 0.56 + Math.cos(augAng) * 0.56, gz + Math.sin(augAng) * 0.56);
+        ctx.strokeStyle = '#4e5862'; ctx.lineWidth = Math.max(4, scale * 0.11); ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(crankHub[0], crankHub[1]); ctx.lineTo(crankTip[0], crankTip[1]); ctx.stroke();
+        ctx.strokeStyle = '#b87638'; ctx.lineWidth = Math.max(5, scale * 0.14);
+        ctx.beginPath(); ctx.moveTo(crankTip[0], crankTip[1]); ctx.lineTo(handleTip[0], handleTip[1]); ctx.stroke();
+        if (gJob) {
+          ctx.strokeStyle = gJob.colorHex;
+          ctx.lineWidth = Math.max(3, scale * 0.075);
+          for (let s = -1; s <= 1; s++) {
+            const nEnd = proj(gx + 1.16, 0.18, gz + s * 0.18);
+            ctx.beginPath();
+            ctx.moveTo(dieC[0], dieC[1] + s * 4);
+            ctx.quadraticCurveTo((dieC[0] + nEnd[0]) * 0.5, dieC[1] + 2, nEnd[0], nEnd[1]);
+            ctx.stroke();
+          }
+        }
+        if (wv && wv.grinder && wv.grinder.ribbons) {
+          for (const r of wv.grinder.ribbons) {
+            const p1 = proj(r.x - Math.cos(r.rotY) * r.len * 0.5, 0.18, r.z - Math.sin(r.rotY) * r.len * 0.5);
+            const p2 = proj(r.x + Math.cos(r.rotY) * r.len * 0.5, 0.18, r.z + Math.sin(r.rotY) * r.len * 0.5);
+            ctx.strokeStyle = r.colorHex || '#ff9632';
+            ctx.lineWidth = Math.max(4, scale * 0.11);
+            ctx.lineCap = 'round';
+            ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
+          }
+        }
+
+        // Other Kitchen Stations + Phase 3 Interactive 3D Trash Chute & Clean Board Sweeper!
+        drawPrism2D(kx - 3.1, -2.95, 2.1, 1.5, 0.05, 0.28, '#4f2720', '#2b130f', '#ff7b3b');
+        drawPrism2D(kx - 0.8, -3.05, 1.1, 1.1, 0.05, 0.85, state.blenderFill > 0 ? state.blenderColor : '#ccecff', '#7aa9c4', '#4d7f9c');
+        drawPrism2D(kx + 1.6, -3.4, 2.8, 0.55, 0.05, 1.25, '#e8bc58', '#9e7520', '#6d4e11');
+        drawPrism2D(kx + 4.05, -1.65, 1.6, 1.4, 0.05, 0.32, '#7c8894', '#4f5a65', '#39424b');
+        drawPrism2D(kx + 4.05, -1.65, 1.2, 1.1, 0.65, 1.05, '#e8bc58', '#9e7520', '#6e4e11');
+        drawPrism2D(kx + 3.9, 1.85, 1.75, 1.3, 0.05, 0.14, '#d7f7e6', '#83c9a4', '#38b27d');
+        drawPrism2D(kx + 3.9, 1.85, 0.6, 0.18, 0.15, 0.16, '#29b36b', '#29b36b', '#29b36b');
+        drawPrism2D(kx + 3.9, 1.85, 0.18, 0.6, 0.15, 0.16, '#29b36b', '#29b36b', '#29b36b');
+        if (BEM.SceneKitchenP3 && BEM.SceneKitchenP3.drawKitchenChuteAndSweeper2D) {
+          BEM.SceneKitchenP3.drawKitchenChuteAndSweeper2D(ctx, kx, proj, scale, state.chuteState, state.sweeperState);
+        }
+      } else if (activeStation === 'bowl') {
+        const bowlC = proj(C.STATIONS.bowlX, 0.5, 0);
+        ctx.fillStyle = 'rgba(202,238,255,0.52)';
+        ctx.strokeStyle = '#6da6c4';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(bowlC[0], bowlC[1], C.PHYSICS.bowlRadius * scale * 0.82, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
       }
 
-      // Other Kitchen Stations
-      drawPrism2D(kx - 3.1, -2.95, 2.1, 1.5, 0.05, 0.28, '#4f2720', '#2b130f', '#ff7b3b');
-      drawPrism2D(kx - 0.8, -3.05, 1.1, 1.1, 0.05, 0.85, state.blenderFill > 0 ? state.blenderColor : '#ccecff', '#7aa9c4', '#4d7f9c');
-      drawPrism2D(kx + 1.6, -3.4, 2.8, 0.55, 0.05, 1.25, '#e8bc58', '#9e7520', '#6d4e11');
-      drawPrism2D(kx + 4.05, -1.1, 1.6, 1.6, 0.05, 0.32, '#7c8894', '#4f5a65', '#39424b');
-      drawPrism2D(kx + 4.05, -1.1, 1.2, 1.2, 0.65, 1.05, '#e8bc58', '#9e7520', '#6e4e11');
-      drawPrism2D(kx + 3.9, 1.45, 1.75, 1.45, 0.05, 0.14, '#d7f7e6', '#83c9a4', '#38b27d');
-      drawPrism2D(kx + 3.9, 1.45, 0.6, 0.18, 0.15, 0.16, '#29b36b', '#29b36b', '#29b36b');
-      drawPrism2D(kx + 3.9, 1.45, 0.18, 0.6, 0.15, 0.16, '#29b36b', '#29b36b', '#29b36b');
-
-      const bowlC = proj(C.STATIONS.bowlX, 0.5, 0);
-      ctx.fillStyle = 'rgba(202,238,255,0.52)';
-      ctx.strokeStyle = '#6da6c4';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(bowlC[0], bowlC[1], C.PHYSICS.bowlRadius * scale * 0.82, 0, Math.PI * 2);
-      ctx.fill(); ctx.stroke();
+      // Draw Pickup Floor Splatters underneath blocks in Puzzle Scene!
+      if (refs.pickupDrip && refs.pickupDrip.draw2D) {
+        refs.pickupDrip.draw2D(ctx, proj, scale, activeStation);
+      }
 
       // Draw Living Blocks with Directional Cast Shadows, Selective 4-Layer Wet Meat Cut Walls & Skin-Tenting!
       const drawPolyPiece = (p, isKitchen) => {
@@ -2163,10 +2415,15 @@
           ...lastAnim,
           extraRot: rot
         });
+
+        // Phase 3: Animated Stubby Arms, Round Hands, Legs & Feet (stride, bounce, clutch, slotted tuck!)
+        if (BEM.LimbsAnimP3 && BEM.LimbsAnimP3.drawPieceLimbs2D) {
+          BEM.LimbsAnimP3.drawPieceLimbs2D(ctx, p, toW, proj, scale, baseHex);
+        }
       };
 
-      if (wv && wv.puzzlePieces) wv.puzzlePieces.forEach(p => drawPolyPiece(p, false));
-      if (wv && wv.kitchenPieces) wv.kitchenPieces.forEach(p => drawPolyPiece(p, true));
+      if (activeStation === 'puzzle' && wv && wv.puzzlePieces) wv.puzzlePieces.forEach(p => drawPolyPiece(p, false));
+      if (activeStation === 'kitchen' && wv && wv.kitchenPieces) wv.kitchenPieces.forEach(p => drawPolyPiece(p, true));
 
       // Draw Active 3D Elastic Verlet Sinew Bridges (multi-segment Bezier polyline + wet fascia specular glint!)
       for (const s of state.sinews) {
@@ -2199,7 +2456,7 @@
         ctx.stroke();
       }
 
-      if (wv && wv.kitchenDiceCubes) {
+      if (activeStation === 'kitchen' && wv && wv.kitchenDiceCubes) {
         for (const d of wv.kitchenDiceCubes) {
           const s = proj(d.x, d.y + 0.12, d.z);
           const r = Math.max(5, (d.size || 0.8) * scale * 0.14);
@@ -2211,7 +2468,7 @@
         }
       }
 
-      if (wv && wv.kitchenLooseEyes) {
+      if (activeStation === 'kitchen' && wv && wv.kitchenLooseEyes) {
         for (const e of wv.kitchenLooseEyes) {
           const s = proj(e.x, e.y + 0.14, e.z);
           const r = Math.max(6, scale * 0.12);
@@ -2222,6 +2479,15 @@
         }
       }
 
+      if (refs.visceraSystem && refs.visceraSystem.draw2D) {
+        refs.visceraSystem.draw2D(ctx, proj, scale);
+      }
+
+      // Phase 3: Real Articulated 3D Scissors / Chef Knife / Cleaver Tool Pose in 2D Fallback!
+      if (state.activeToolPose && BEM.CutStage3DModelsP3 && BEM.CutStage3DModelsP3.drawToolPose2D) {
+        BEM.CutStage3DModelsP3.drawToolPose2D(ctx, state.activeToolPose, proj, scale, state.activeToolGrimeHex);
+      }
+
       for (const sw of state.sweeps) {
         const a = proj(sw.x1, 0.5, sw.z1), b = proj(sw.x2, 0.5, sw.z2);
         ctx.strokeStyle = sw.color; ctx.lineWidth = 5;
@@ -2229,8 +2495,20 @@
       }
       for (const pt of state.particles) {
         const s = proj(pt.x, pt.y, pt.z);
+        const alpha = pt.floatUp ? Math.max(0.18, 0.78 * (1 - pt.life / Math.max(0.05, pt.maxLife))) : 1;
+        const rad = pt.floatUp
+          ? Math.max(4.5, pt.size * scale * 0.145)
+          : Math.max(2.5, pt.size * scale * 0.08);
+        ctx.save();
+        ctx.globalAlpha = alpha;
         ctx.fillStyle = pt.color;
-        ctx.beginPath(); ctx.arc(s[0], s[1], Math.max(2.5, pt.size * scale * 0.08), 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(s[0], s[1], rad, 0, Math.PI * 2); ctx.fill();
+        if (pt.floatUp) {
+          ctx.strokeStyle = 'rgba(130, 98, 62, 0.35)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+        ctx.restore();
       }
 
       // Subtle dark moody vignette post-effect!
@@ -2242,6 +2520,58 @@
     }
 
     initWorld3D();
+    // Phase 2 Single-Draw-Call Instanced Viscera works in BOTH WebGL (1 InstancedMesh) and 2D fallback!
+    if (BEM.ShadersVisceraP2 && BEM.ShadersVisceraP2.createInstancedVisceraSystem) {
+      refs.visceraSystem = BEM.ShadersVisceraP2.createInstancedVisceraSystem(webglOk ? scene : null, {
+        maxCount: (BEM.Phase2Contract && BEM.Phase2Contract.TUNABLES.VISCERA_MAX_INSTANCES) || 240
+      });
+    }
+    // Phase 3: Real Articulated 3D Scissors, Chef Knife & Cleaver Rig!
+    if (BEM.CutStage3DModelsP3 && BEM.CutStage3DModelsP3.create3DToolRig) {
+      refs.toolRig3D = BEM.CutStage3DModelsP3.create3DToolRig(webglOk ? scene : null);
+    }
+    // Phase 3: Active Picked-Up Juice Dripping System (Instanced teardrops + persistent floor splatter decal!)
+    if (BEM.PickupDripP3 && BEM.PickupDripP3.createPickupDripController) {
+      refs.pickupDrip = BEM.PickupDripP3.createPickupDripController(webglOk ? scene : null);
+    }
+    // Phase 3: Papa's Pizzeria Discrete Station Scene Switcher!
+    if (BEM.SceneKitchenP3 && BEM.SceneKitchenP3.createSceneSwitcher) {
+      const curtainEl = typeof document !== 'undefined' ? document.getElementById('scene-curtain') : null;
+      const curtainLbl = typeof document !== 'undefined' ? document.getElementById('scene-curtain-label') : null;
+      const stationLabels = { puzzle: 'PUZZLE TRAY', kitchen: 'KITCHEN COUNTER', bowl: 'FIDGET BOWL' };
+      refs.sceneSwitcher = BEM.SceneKitchenP3.createSceneSwitcher({
+        roots: refs.sceneRoots,
+        kitchenSpotLight: refs.kitchenSpotLight,
+        onSwap(stationName) {
+          state.particles.length = 0;
+          state.sweeps.length = 0;
+          setStationFraming(stationName);
+          if (stationName === 'kitchen') {
+            camState.wantX = camState.targetX = C.STATIONS.kitchenX;
+            camState.wantZ = camState.targetZ = 0.2;
+            camState.wantZoom = camState.zoom = 1.0;
+          } else if (stationName === 'bowl') {
+            camState.wantX = camState.targetX = C.STATIONS.bowlX;
+            camState.wantZ = camState.targetZ = 0.2;
+            camState.wantZoom = camState.zoom = 1.05;
+          } else {
+            camState.wantX = camState.targetX = C.STATIONS.puzzleX;
+            camState.wantZ = camState.targetZ = 1.45;
+            camState.wantZoom = camState.zoom = 1.0;
+          }
+          if (BEM.Audio && BEM.Audio.setActiveRoom) BEM.Audio.setActiveRoom(stationName);
+        },
+        onTransitionFrame(st) {
+          const alpha = st ? (st.curtain || 0) : 0;
+          const label = st && st.target ? (stationLabels[st.target] || st.target.toUpperCase()) : '';
+          if (curtainEl) {
+            curtainEl.classList.toggle('active', alpha > 0.05);
+            curtainEl.style.opacity = alpha > 0.02 ? String(Math.min(1, alpha)) : '0';
+          }
+          if (curtainLbl && label) curtainLbl.textContent = label;
+        }
+      });
+    }
     resize();
 
     return {
@@ -2252,6 +2582,8 @@
       webglOk,
       resize,
       setStationFraming,
+      switchScene,
+      getSceneRootsVisible,
       rebuildTrayMesh,
       syncTrayStains,
       syncKitchenPuddles,
@@ -2266,6 +2598,16 @@
       addTowerTile,
       addTrophyMosaic,
       emitParticles,
+      emitViscera,
+      getVisceraStats,
+      setParallax,
+      setJuiceOffsets,
+      setHoverTelegraph,
+      setBladePose,
+      pose3DTool,
+      set3DToolGrime,
+      updatePickupDrip,
+      getPickupDripStats,
       addBladeSweep,
       addBoardStain,
       screenToBoardXZ,

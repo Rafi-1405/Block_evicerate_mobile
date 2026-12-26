@@ -255,7 +255,11 @@
     const loose = [];
     for (let i = 0; i < pieces.length; i++) {
       const p = pieces[i];
-      if (p === dragPiece || p.gridPos || p.inContainer || p.gone || p.onConveyor) continue;
+      if (
+        p === dragPiece || p.gridPos || p.inContainer || p.gone || p.onConveyor ||
+        (p.animState && p.animState.phase === 'running') ||
+        p._cutStageRole === 'target_aim' || p._cutStageRole === 'target_cutting'
+      ) continue;
       enforcePuzzlePieceSafeBounds(p, trayOuterHalf, trayCellSize, containerX);
       loose.push(p);
     }
