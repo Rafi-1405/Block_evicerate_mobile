@@ -1,28 +1,39 @@
-/* Block Eviscerate Mobile — Procedural 2D Canvas MatCap & Mutable Surfaces
- * Strictly enforces Zero Red Blood / Chroma-Juice Only:
- * - Glossy candy-jelly exteriors + deep translucent Chroma-Jelly marbled cross-sections
- * - Mutable Kitchen butcher-block with live drying puddles (wet sheen -> matte dried stain)
- * - Mutable Wooden Puzzle Tray surface with cross-scene damp chroma-juice smears!
+/* Block Eviscerate Mobile — Phase 1 Dual-Group PBR, Custom GLSL & Surfaces (Retires Block MatCaps!)
+ * Implements:
+ * 1. Material 0 (`outerSkinMat`): MeshPhysicalMaterial (roughness 0.42, clearcoat 0.25) with
+ *    offline-baked 256x256 procedural micro-pore normalMap + mottling roughnessMap, soft wrap-lighting
+ *    Subsurface Scattering (SSS), and real-time vertex-shader Skin-Tenting + tensile stress-whitening!
+ * 2. Material 1 (`exposedMeatMat`): MeshPhysicalMaterial (clearcoat 1.0, clearcoatRoughness 0.08) with
+ *    custom GLSL 4-Layer Wet Meat fragment shader (Curled Epidermis Lip, Irregular Fascia/Fat Band,
+ *    Worley + Striated Muscle & Marbling Core, and Animated Oozing Wet Pores) supporting both
+ *    `chroma-meat` (block HSL derived) and `raw-anatomical` config switch!
+ * 3. Brushed Cast-Iron / Steel / Wood PBR materials + End-Grain Butcher Block + Persistent Viscous
+ *    `decalCanvas` fluid layer that pools glossily and dries to darkened matte stains over 3 seconds!
  */
 (function (global) {
   'use strict';
   const BEM = (global.BEM = global.BEM || {});
 
   const CONFIG = {
-    MATCAP_SIZE: 256,
-    BOARD_TEX_SIZE: 512,
+    SKIN_TEX_SIZE: 256,
+    BOARD_TEX_SIZE: 768,
+    BOARD_TEX_H: 512,
     TILE_TEX_SIZE: 256
   };
 
-  const jellyCache = new Map();
-  const chromaInteriorCache = new Map();
+  let skinMapsCache = null;
+  let metalMapsCache = null;
   let charMatCache = null;
-  let metalMatCache = null;
-  let brassMatCache = null;
-  let woodMatCache = null;
+  let metalPbrCache = new Map();
+  let woodPbrCache = null;
   let floorTexCache = null;
+  let shadowTexCache = null;
+  const exposedMeatCache = new Map();
+  const sharedSkinCache = new Map();
+  const liveUniformMaterials = new Set();
 
   function makeCanvas(w, h) {
+    if (typeof document === 'undefined') return null;
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
@@ -46,194 +57,592 @@
     return alpha < 1 ? `rgba(${c[0]},${c[1]},${c[2]},${alpha})` : `rgb(${c[0]},${c[1]},${c[2]})`;
   }
 
-  /* Glossy 2.5D Candy-Jelly MatCap Sphere Texture */
-  function createJellyMatCapTexture(hex) {
-    const S = CONFIG.MATCAP_SIZE;
-    const cv = makeCanvas(S, S);
-    const ctx = cv.getContext('2d');
-    const base = hexToRgb(hex);
-    const deep = mixRgb(base, [28, 16, 26], 0.45);
-    const mid = base;
-    const bright = mixRgb(base, [255, 250, 240], 0.44);
-    const rim = mixRgb(base, [255, 246, 224], 0.65);
+  /* ---------- 1. Offline-Baked 256x256 Micro-Pore Normal + Organic Mottling Roughness Maps ---------- */
+  function getSkinMicroMaps() {
+    if (skinMapsCache) return skinMapsCache;
+    const S = CONFIG.SKIN_TEX_SIZE;
+    const hField = new Float32Array(S * S);
 
-    ctx.fillStyle = rgbStr(deep);
-    ctx.fillRect(0, 0, S, S);
-
-    const gBody = ctx.createRadialGradient(S * 0.42, S * 0.36, S * 0.04, S * 0.5, S * 0.52, S * 0.5);
-    gBody.addColorStop(0.0, rgbStr(bright));
-    gBody.addColorStop(0.45, rgbStr(mid));
-    gBody.addColorStop(0.84, rgbStr(deep));
-    gBody.addColorStop(1.0, rgbStr(mixRgb(deep, [12, 8, 16], 0.35)));
-    ctx.fillStyle = gBody;
-    ctx.beginPath();
-    ctx.arc(S * 0.5, S * 0.5, S * 0.495, 0, Math.PI * 2);
-    ctx.fill();
-
-    const gBounce = ctx.createRadialGradient(S * 0.56, S * 0.78, S * 0.03, S * 0.55, S * 0.76, S * 0.34);
-    gBounce.addColorStop(0.0, rgbStr(mixRgb(base, [255, 244, 214], 0.55), 0.52));
-    gBounce.addColorStop(1.0, rgbStr(base, 0));
-    ctx.fillStyle = gBounce;
-    ctx.beginPath();
-    ctx.arc(S * 0.5, S * 0.5, S * 0.49, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.save();
-    ctx.strokeStyle = rgbStr(rim, 0.52);
-    ctx.lineWidth = S * 0.055;
-    ctx.beginPath();
-    ctx.arc(S * 0.5, S * 0.5, S * 0.46, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.save();
-    ctx.translate(S * 0.34, S * 0.28);
-    ctx.rotate(-0.48);
-    const gSpec = ctx.createRadialGradient(0, 0, 1, 0, 0, S * 0.21);
-    gSpec.addColorStop(0.0, 'rgba(255,255,255,0.95)');
-    gSpec.addColorStop(0.45, 'rgba(255,255,255,0.42)');
-    gSpec.addColorStop(1.0, 'rgba(255,255,255,0)');
-    ctx.fillStyle = gSpec;
-    ctx.scale(1.35, 0.72);
-    ctx.beginPath();
-    ctx.arc(0, 0, S * 0.19, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.beginPath();
-    ctx.ellipse(S * 0.68, S * 0.27, S * 0.045, S * 0.025, 0.4, 0, Math.PI * 2);
-    ctx.fill();
-
-    const tex = new THREE.CanvasTexture(cv);
-    tex.needsUpdate = true;
-    return tex;
-  }
-
-  /* Glossy Marbled Chroma-Jelly Cross-Section Interior (ZERO Red Blood!) */
-  function createChromaInteriorTexture(tintHex) {
-    const S = CONFIG.MATCAP_SIZE;
-    const cv = makeCanvas(S, S);
-    const ctx = cv.getContext('2d');
-    const tint = hexToRgb(tintHex);
-    const jellyCore = mixRgb(tint, [24, 18, 30], 0.28);
-    const jellyDeep = mixRgb(tint, [16, 12, 24], 0.56);
-    const jellyHighlight = mixRgb(tint, [255, 255, 255], 0.62);
-
-    const g = ctx.createRadialGradient(S * 0.44, S * 0.4, S * 0.05, S * 0.5, S * 0.5, S * 0.5);
-    g.addColorStop(0, rgbStr(mixRgb(jellyCore, [255, 255, 255], 0.22)));
-    g.addColorStop(0.6, rgbStr(jellyCore));
-    g.addColorStop(1, rgbStr(jellyDeep));
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, S, S);
-
-    // Deterministic glossy chroma-jelly cellular marbling & translucent filaments
-    let seed = (tint[0] * 73 + tint[1] * 191 + tint[2] * 37) | 1;
+    // Deterministic tileable micro-pores + soft organic dermal mottling
+    let seed = 1337;
     const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
 
-    ctx.lineCap = 'round';
-    for (let i = 0; i < 24; i++) {
-      ctx.strokeStyle = rgbStr(jellyHighlight, 0.22 + rnd() * 0.34);
-      ctx.lineWidth = 2 + rnd() * 5;
-      const x0 = rnd() * S, y0 = rnd() * S;
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.quadraticCurveTo(x0 + (rnd() - 0.5) * 90, y0 + (rnd() - 0.5) * 90, x0 + (rnd() - 0.5) * 120, y0 + (rnd() - 0.5) * 120);
-      ctx.stroke();
+    // Base low-frequency organic dermal undulation (tileable)
+    for (let y = 0; y < S; y++) {
+      const vy = (y / S) * Math.PI * 2;
+      for (let x = 0; x < S; x++) {
+        const vx = (x / S) * Math.PI * 2;
+        const mottle =
+          Math.sin(vx * 3 + Math.cos(vy * 2)) * 0.22 +
+          Math.cos(vy * 4 - Math.sin(vx * 3)) * 0.18 +
+          Math.sin((vx + vy) * 7) * 0.08;
+        hField[y * S + x] = 0.55 + mottle * 0.35;
+      }
     }
-    for (let i = 0; i < 18; i++) {
-      ctx.fillStyle = rgbStr(jellyDeep, 0.45);
-      ctx.beginPath();
-      ctx.ellipse(rnd() * S, rnd() * S, 4 + rnd() * 14, 2 + rnd() * 7, rnd() * Math.PI, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // Wet glossy sheen highlight
-    const gWet = ctx.createRadialGradient(S * 0.36, S * 0.3, 2, S * 0.36, S * 0.3, S * 0.28);
-    gWet.addColorStop(0, 'rgba(255,255,255,0.92)');
-    gWet.addColorStop(0.35, rgbStr(jellyHighlight, 0.42));
-    gWet.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = gWet;
-    ctx.beginPath();
-    ctx.arc(S * 0.36, S * 0.3, S * 0.28, 0, Math.PI * 2);
-    ctx.fill();
 
-    const tex = new THREE.CanvasTexture(cv);
-    tex.needsUpdate = true;
-    return tex;
+    // Stamp 420 micro skin pores (dimples with subtle raised collar) across tileable torus
+    for (let i = 0; i < 420; i++) {
+      const px = rnd() * S;
+      const py = rnd() * S;
+      const pr = 2.0 + rnd() * 3.8;
+      const depth = 0.24 + rnd() * 0.28;
+      const rCeil = Math.ceil(pr * 1.6);
+      for (let dy = -rCeil; dy <= rCeil; dy++) {
+        const yy = ((Math.round(py) + dy) % S + S) % S;
+        for (let dx = -rCeil; dx <= rCeil; dx++) {
+          const xx = ((Math.round(px) + dx) % S + S) % S;
+          const d = Math.hypot(dx, dy) / pr;
+          if (d < 1.45) {
+            const prof = d < 1.0 ? -(1 - d * d) * depth : Math.exp(-(d - 1.0) * 5.0) * depth * 0.18;
+            hField[yy * S + xx] += prof;
+          }
+        }
+      }
+    }
+
+    const normCv = makeCanvas(S, S);
+    const roughCv = makeCanvas(S, S);
+    if (!normCv || typeof THREE === 'undefined') {
+      skinMapsCache = { normalMap: null, roughnessMap: null };
+      return skinMapsCache;
+    }
+    const nCtx = normCv.getContext('2d');
+    const rCtx = roughCv.getContext('2d');
+    const nImg = nCtx.createImageData(S, S);
+    const rImg = rCtx.createImageData(S, S);
+    const strength = 2.35;
+
+    for (let y = 0; y < S; y++) {
+      const ym = (y - 1 + S) % S, yp = (y + 1) % S;
+      for (let x = 0; x < S; x++) {
+        const xm = (x - 1 + S) % S, xp = (x + 1) % S;
+        const dhx = (hField[y * S + xp] - hField[y * S + xm]) * strength;
+        const dhy = (hField[yp * S + x] - hField[ym * S + x]) * strength;
+        let nx = -dhx, ny = -dhy, nz = 1.0;
+        const inv = 1.0 / Math.hypot(nx, ny, nz);
+        nx *= inv; ny *= inv; nz *= inv;
+        const idx = (y * S + x) * 4;
+        nImg.data[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+        nImg.data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+        nImg.data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+        nImg.data[idx + 3] = 255;
+
+        // Roughness mottling centered around 1.0 multiplier for material.roughness = 0.42
+        const hVal = Math.max(0.15, Math.min(1.0, hField[y * S + x]));
+        const rByte = Math.round(188 + (1.0 - hVal) * 62);
+        rImg.data[idx] = rByte;
+        rImg.data[idx + 1] = rByte;
+        rImg.data[idx + 2] = rByte;
+        rImg.data[idx + 3] = 255;
+      }
+    }
+    nCtx.putImageData(nImg, 0, 0);
+    rCtx.putImageData(rImg, 0, 0);
+
+    const normalMap = new THREE.CanvasTexture(normCv);
+    const roughnessMap = new THREE.CanvasTexture(roughCv);
+    normalMap.wrapS = normalMap.wrapT = THREE.RepeatWrapping;
+    roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+    normalMap.repeat.set(2.2, 2.2);
+    roughnessMap.repeat.set(2.2, 2.2);
+    skinMapsCache = { normalMap, roughnessMap };
+    return skinMapsCache;
   }
 
-  /* Seared / Charred Crispy Crust MatCap */
-  function getCharMaterial() {
-    if (charMatCache) return charMatCache;
-    const S = CONFIG.MATCAP_SIZE;
-    const cv = makeCanvas(S, S);
-    const ctx = cv.getContext('2d');
-    const g = ctx.createRadialGradient(S * 0.4, S * 0.36, 4, S * 0.5, S * 0.5, S * 0.5);
-    g.addColorStop(0, '#c67336');
-    g.addColorStop(0.55, '#6a2f18');
-    g.addColorStop(0.88, '#2b140d');
-    g.addColorStop(1, '#180b08');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, S, S);
-    for (let i = 0; i < 42; i++) {
-      const a = (i * 2.399) % (Math.PI * 2);
-      const r = Math.sqrt(i / 42) * S * 0.42;
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(255,190,110,0.35)' : 'rgba(24,10,6,0.45)';
-      ctx.beginPath();
-      ctx.arc(S * 0.5 + Math.cos(a) * r, S * 0.5 + Math.sin(a) * r, 3 + (i % 5) * 1.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    charMatCache = new THREE.MeshMatcapMaterial({ matcap: new THREE.CanvasTexture(cv) });
-    return charMatCache;
-  }
+  /* ---------- 2. GLSL Shader Sources for Living Dermis (Mat 0) & 4-Layer Wet Meat (Mat 1) ---------- */
 
-  function getMetalMaterial(tint = '#dce6ef') {
-    if (tint === '#dce6ef' && metalMatCache) return metalMatCache;
-    if (tint === '#e3b24c' && brassMatCache) return brassMatCache;
-    const S = CONFIG.MATCAP_SIZE;
-    const cv = makeCanvas(S, S);
-    const ctx = cv.getContext('2d');
-    const base = hexToRgb(tint);
-    const g = ctx.createRadialGradient(S * 0.36, S * 0.3, 4, S * 0.5, S * 0.5, S * 0.5);
-    g.addColorStop(0.0, '#ffffff');
-    g.addColorStop(0.28, rgbStr(mixRgb(base, [255, 255, 255], 0.35)));
-    g.addColorStop(0.62, rgbStr(mixRgb(base, [45, 56, 68], 0.45)));
-    g.addColorStop(0.88, rgbStr(mixRgb(base, [22, 28, 36], 0.72)));
-    g.addColorStop(1.0, rgbStr(mixRgb(base, [220, 236, 255], 0.25)));
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, S, S);
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-    for (let y = 0; y < S; y += 4) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(S, y); ctx.stroke();
-    }
-    const mat = new THREE.MeshMatcapMaterial({ matcap: new THREE.CanvasTexture(cv) });
-    if (tint === '#dce6ef') metalMatCache = mat;
-    if (tint === '#e3b24c') brassMatCache = mat;
+  /* Injects Skin-Tenting vertex displacement + tensile stress-whitening + Subsurface Scattering (SSS) */
+  function attachOuterSkinShader(mat, baseHex, tentUniforms) {
+    const P = (BEM.CONFIG && BEM.CONFIG.PBR_RENDER) || {};
+    const rgb = hexToRgb(baseHex);
+    // Warm saturated subsurface scatter color (shifted slightly warmer & brighter)
+    const sssCol = typeof THREE !== 'undefined'
+      ? new THREE.Color(
+          Math.min(1, (rgb[0] / 255) * 1.18 + 0.08),
+          Math.min(1, (rgb[1] / 255) * 0.92 + 0.03),
+          Math.min(1, (rgb[2] / 255) * 0.88 + 0.02)
+        )
+      : null;
+
+    const uniforms = tentUniforms || {
+      uBladePos: { value: typeof THREE !== 'undefined' ? new THREE.Vector2(0, 0) : null },
+      uBladeDir: { value: typeof THREE !== 'undefined' ? new THREE.Vector2(1, 0) : null },
+      uPullStrength: { value: 0.0 },
+      uTentRadius: { value: P.tentRadius || 0.78 },
+      uTentDepth: { value: P.tentDepth || 0.11 },
+      uSssColor: { value: sssCol },
+      uSssStrength: { value: P.sssStrength !== undefined ? P.sssStrength : 0.38 }
+    };
+    if (!uniforms.uSssColor) uniforms.uSssColor = { value: sssCol };
+    if (!uniforms.uSssStrength) uniforms.uSssStrength = { value: P.sssStrength !== undefined ? P.sssStrength : 0.38 };
+    if (!uniforms.uTentRadius) uniforms.uTentRadius = { value: P.tentRadius || 0.78 };
+    if (!uniforms.uTentDepth) uniforms.uTentDepth = { value: P.tentDepth || 0.11 };
+
+    mat.userData.skinUniforms = uniforms;
+    mat.customProgramCacheKey = () => 'bem_outer_dermis_v1';
+
+    mat.onBeforeCompile = shader => {
+      Object.assign(shader.uniforms, uniforms);
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform vec2 uBladePos;
+          uniform vec2 uBladeDir;
+          uniform float uPullStrength;
+          uniform float uTentRadius;
+          uniform float uTentDepth;
+          varying float vTentStretch;
+          varying vec3 vDermisWorldNormal;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vTentStretch = 0.0;
+          if ( uPullStrength > 0.001 ) {
+            vec2 bDir = normalize( uBladeDir + vec2( 1e-5, 0.0 ) );
+            vec2 rel = transformed.xz - uBladePos;
+            float perp = dot( rel, vec2( -bDir.y, bDir.x ) );
+            float along = dot( rel, bDir );
+            float gPerp = exp( - ( perp * perp ) / max( 0.02, uTentRadius * uTentRadius * 0.28 ) );
+            float gAlong = exp( - ( along * along ) / max( 0.08, uTentRadius * uTentRadius * 1.65 ) );
+            float tent = uPullStrength * gPerp * gAlong;
+            // Pull vertices inward toward active blade line & pinch top dermis downward!
+            transformed.xz -= vec2( -bDir.y, bDir.x ) * perp * tent * 0.46;
+            transformed.y -= tent * uTentDepth * smoothstep( 0.04, 0.32, transformed.y );
+            vTentStretch = clamp( tent * 1.35, 0.0, 1.0 );
+          }
+          vDermisWorldNormal = normalize( mat3( modelMatrix ) * objectNormal );`
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform vec3 uSssColor;
+          uniform float uSssStrength;
+          varying float vTentStretch;
+          varying vec3 vDermisWorldNormal;`
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          // Pale tensile stress-whitening sheen along active Scissors/Blade pinch zone!
+          if ( vTentStretch > 0.005 ) {
+            vec3 stressPale = mix( diffuseColor.rgb, vec3( 0.97, 0.96, 0.94 ), 0.68 );
+            diffuseColor.rgb = mix( diffuseColor.rgb, stressPale, clamp( vTentStretch, 0.0, 0.88 ) );
+          }`
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+          // Soft Wrap-Lighting Subsurface Scattering (SSS) so living block edges glow like plump tissue!
+          vec3 sssView = normalize( vViewPosition );
+          vec3 sssN = normalize( normal );
+          float rimSss = pow( 1.0 - clamp( abs( dot( sssN, sssView ) ), 0.0, 1.0 ), 2.1 );
+          float topWrap = clamp( vDermisWorldNormal.y * 0.45 + 0.55, 0.0, 1.0 );
+          vec3 sssGlow = uSssColor * ( rimSss * 0.68 + topWrap * 0.32 ) * uSssStrength;
+          reflectedLight.indirectDiffuse += sssGlow;`
+        );
+    };
     return mat;
   }
 
+  /* Derive 4-layer meat palette from either block HSL (`chroma-meat`) or `raw-anatomical` switch */
+  function computeMeatLayerColors(baseHex, meatMode) {
+    if (meatMode === 'raw-anatomical') {
+      return {
+        epidermis: [82, 18, 24],
+        fascia: [244, 218, 206],
+        muscleDeep: [132, 18, 28],
+        muscleMid: [186, 36, 46],
+        vein: [248, 224, 214]
+      };
+    }
+    // Default `chroma-meat`: strictly derived from block HSL (Zero Red Blood compliance!)
+    const ws = BEM.WorldStore;
+    if (ws && ws.hexToRgb && ws.rgbToHsl && ws.hslToRgb) {
+      const [h, s, l] = ws.rgbToHsl(...ws.hexToRgb(baseHex));
+      return {
+        epidermis: ws.hslToRgb(h + 10, Math.min(1, s * 1.12), Math.max(0.14, l * 0.36)),
+        fascia: ws.hslToRgb(h - 6, Math.max(0.18, s * 0.38), Math.min(0.93, l + 0.34)),
+        muscleDeep: ws.hslToRgb(h + 6, Math.min(1, s * 1.18), Math.max(0.18, l * 0.52)),
+        muscleMid: ws.hslToRgb(h + 2, Math.min(1, s * 1.10), Math.max(0.28, l * 0.76)),
+        vein: ws.hslToRgb(h - 4, Math.max(0.14, s * 0.32), Math.min(0.96, l + 0.38))
+      };
+    }
+    const base = hexToRgb(baseHex);
+    return {
+      epidermis: mixRgb(base, [20, 14, 22], 0.62),
+      fascia: mixRgb(base, [250, 246, 240], 0.72),
+      muscleDeep: mixRgb(base, [26, 18, 28], 0.45),
+      muscleMid: mixRgb(base, [40, 25, 35], 0.20),
+      vein: mixRgb(base, [255, 252, 246], 0.78)
+    };
+  }
+
+  /* Injects 4-Layer Anatomical Wet Meat Cross-Section GLSL Fragment Shader */
+  function attachExposedMeatShader(mat, baseHex, meatMode) {
+    const layers = computeMeatLayerColors(baseHex, meatMode);
+    const toC = rgb => new THREE.Color(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255);
+    const uniforms = {
+      uTime: { value: 0.0 },
+      uEpidermisCol: { value: toC(layers.epidermis) },
+      uFasciaCol: { value: toC(layers.fascia) },
+      uMuscleDeepCol: { value: toC(layers.muscleDeep) },
+      uMuscleMidCol: { value: toC(layers.muscleMid) },
+      uVeinCol: { value: toC(layers.vein) }
+    };
+    mat.userData.meatUniforms = uniforms;
+    liveUniformMaterials.add(mat);
+    mat.customProgramCacheKey = () => 'bem_4layer_wet_meat_v1';
+
+    mat.onBeforeCompile = shader => {
+      Object.assign(shader.uniforms, uniforms);
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          attribute vec2 aMeatUV;
+          varying vec2 vMeatUV;
+          varying vec3 vMeatLocalPos;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vMeatUV = aMeatUV;
+          vMeatLocalPos = position;`
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uTime;
+          uniform vec3 uEpidermisCol;
+          uniform vec3 uFasciaCol;
+          uniform vec3 uMuscleDeepCol;
+          uniform vec3 uMuscleMidCol;
+          uniform vec3 uVeinCol;
+          varying vec2 vMeatUV;
+          varying vec3 vMeatLocalPos;
+
+          vec2 bemHash2( vec2 p ) {
+            p = vec2( dot( p, vec2( 127.1, 311.7 ) ), dot( p, vec2( 269.5, 183.3 ) ) );
+            return fract( sin( p ) * 43758.5453 );
+          }
+
+          float bemNoise( vec2 p ) {
+            vec2 i = floor( p );
+            vec2 f = fract( p );
+            vec2 u = f * f * ( 3.0 - 2.0 * f );
+            float a = fract( sin( dot( i, vec2( 127.1, 311.7 ) ) ) * 43758.5453 );
+            float b = fract( sin( dot( i + vec2( 1.0, 0.0 ), vec2( 127.1, 311.7 ) ) ) * 43758.5453 );
+            float c = fract( sin( dot( i + vec2( 0.0, 1.0 ), vec2( 127.1, 311.7 ) ) ) * 43758.5453 );
+            float d = fract( sin( dot( i + vec2( 1.0, 1.0 ), vec2( 127.1, 311.7 ) ) ) * 43758.5453 );
+            return mix( mix( a, b, u.x ), mix( c, d, u.x ), u.y );
+          }
+
+          // Returns vec3( F1 nearest cell center, F2-F1 cell border distance, cellId )
+          vec3 bemWorley( vec2 p ) {
+            vec2 n = floor( p );
+            vec2 f = fract( p );
+            float f1 = 8.0;
+            float f2 = 8.0;
+            float cid = 0.0;
+            for ( int j = -1; j <= 1; j ++ ) {
+              for ( int i = -1; i <= 1; i ++ ) {
+                vec2 g = vec2( float( i ), float( j ) );
+                vec2 o = bemHash2( n + g );
+                vec2 r = g + o - f;
+                float d = dot( r, r );
+                if ( d < f1 ) {
+                  f2 = f1;
+                  f1 = d;
+                  cid = o.x + o.y * 13.0;
+                } else if ( d < f2 ) {
+                  f2 = d;
+                }
+              }
+            }
+            return vec3( sqrt( f1 ), sqrt( f2 ) - sqrt( f1 ), cid );
+          }`
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          // Seam coordinates: u = distance along cut, v = 0 (bottom skin) .. 1 (top skin)
+          vec2 mUV = vMeatUV;
+          if ( abs( mUV.x ) + abs( mUV.y ) < 0.0001 ) {
+            mUV = vec2( vMeatLocalPos.x + vMeatLocalPos.z, clamp( vMeatLocalPos.y / 0.52, 0.0, 1.0 ) );
+          }
+          float nWarp = ( bemNoise( mUV * vec2( 6.5, 5.0 ) ) - 0.5 ) * 0.075;
+          float nFine = ( bemNoise( mUV * vec2( 16.0, 12.0 ) ) - 0.5 ) * 0.035;
+          float edgeDist = min( mUV.y, 1.0 - mUV.y ) + nWarp + nFine;
+
+          // Layer 3 Core: Worley cellular muscle fascicles + directional ridged striations + pale marbling veins
+          vec2 coreP = vec2( mUV.x * 5.2, mUV.y * 4.4 );
+          vec3 wor = bemWorley( coreP );
+          float striation = abs( sin( mUV.x * 22.0 + bemNoise( coreP * 1.8 ) * 5.5 + mUV.y * 6.0 ) );
+          float ridge = pow( 1.0 - striation, 1.7 );
+          vec3 meatCol = mix( uMuscleDeepCol, uMuscleMidCol, clamp( ridge * 0.65 + ( 1.0 - wor.x ) * 0.5, 0.0, 1.0 ) );
+
+          // Thin branching marbling veins along Worley cell boundaries
+          float veinMask = 1.0 - smoothstep( 0.015, 0.095, wor.y );
+          meatCol = mix( meatCol, uVeinCol, veinMask * 0.62 );
+
+          // Layer 4: Animated oozing micro-pores pulsing wet fluid highlights!
+          float porePulse = 0.5 + 0.5 * sin( uTime * 3.6 + wor.z * 6.2831 );
+          float poreCore = 1.0 - smoothstep( 0.0, 0.17, wor.x );
+          meatCol = mix( meatCol, uMuscleDeepCol * 0.52, poreCore * 0.65 );
+          float wetSpark = poreCore * porePulse;
+
+          // Layer 2: Irregular noisy pale translucent Fascia / Subcutaneous Fat Band inside lip
+          float fasciaOuter = smoothstep( 0.075, 0.115, edgeDist );
+          float fasciaInner = 1.0 - smoothstep( 0.19, 0.27, edgeDist );
+          float fasciaBand = fasciaOuter * fasciaInner;
+          meatCol = mix( meatCol, uFasciaCol, fasciaBand * 0.88 );
+
+          // Layer 1: Curled darkened Epidermis Lip along top & bottom cut borders
+          float epiMask = 1.0 - smoothstep( 0.045, 0.105, edgeDist );
+          meatCol = mix( meatCol, uEpidermisCol, epiMask * 0.94 );
+
+          diffuseColor.rgb = meatCol;
+          totalEmissiveRadiance += mix( uMuscleMidCol, vec3( 1.0 ), 0.55 ) * ( wetSpark * 0.16 );`
+        );
+    };
+    return mat;
+  }
+
+  /* Create per-piece Living Dermis `outerSkinMat` (with dedicated skin-tenting uniform instance!) */
+  function createPieceSkinMaterial(colorIdx) {
+    if (typeof THREE === 'undefined') return null;
+    const C = BEM.CONFIG;
+    const P = C.PBR_RENDER || {};
+    const hex = C.PALETTE[(colorIdx || 0) % C.PALETTE.length];
+    const maps = getSkinMicroMaps();
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(hex),
+      roughness: P.skinRoughness !== undefined ? P.skinRoughness : 0.42,
+      metalness: 0.0,
+      clearcoat: P.skinClearcoat !== undefined ? P.skinClearcoat : 0.25,
+      clearcoatRoughness: P.skinClearcoatRoughness !== undefined ? P.skinClearcoatRoughness : 0.22,
+      normalMap: maps.normalMap,
+      normalScale: new THREE.Vector2(P.skinNormalScale || 0.42, P.skinNormalScale || 0.42),
+      roughnessMap: maps.roughnessMap
+    });
+    return attachOuterSkinShader(mat, hex, null);
+  }
+
+  /* Shared non-tenting Living Dermis PBR material (for InstancedMesh diced cubes, Container previews, Tower) */
+  function getSharedSkinMaterial(colorIdx) {
+    if (typeof THREE === 'undefined') return null;
+    const C = BEM.CONFIG;
+    const key = (colorIdx || 0) % C.PALETTE.length;
+    if (!sharedSkinCache.has(key)) {
+      const mat = createPieceSkinMaterial(key);
+      sharedSkinCache.set(key, mat);
+    }
+    return sharedSkinCache.get(key);
+  }
+
+  /* Shared 4-Layer Wet Meat Cross-Section PBR Material (cached per colorIdx + meatMode) */
+  function getExposedMeatMaterial(colorIdx, modeOverride) {
+    if (typeof THREE === 'undefined') return null;
+    const C = BEM.CONFIG;
+    const P = C.PBR_RENDER || {};
+    const mode = modeOverride || P.meatMode || 'chroma-meat';
+    const cIdx = (colorIdx || 0) % C.PALETTE.length;
+    const key = `${cIdx}|${mode}`;
+    if (!exposedMeatCache.has(key)) {
+      const hex = C.PALETTE[cIdx];
+      const maps = getSkinMicroMaps();
+      const mat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color('#ffffff'),
+        roughness: P.meatRoughness !== undefined ? P.meatRoughness : 0.15,
+        metalness: 0.02,
+        clearcoat: P.meatClearcoat !== undefined ? P.meatClearcoat : 1.0,
+        clearcoatRoughness: P.meatClearcoatRoughness !== undefined ? P.meatClearcoatRoughness : 0.08,
+        normalMap: maps.normalMap,
+        normalScale: new THREE.Vector2(0.28, 0.28)
+      });
+      attachExposedMeatShader(mat, hex, mode);
+      exposedMeatCache.set(key, mat);
+    }
+    return exposedMeatCache.get(key);
+  }
+
+  /* Elastic Wet Specular PBR Material for 3D Verlet Sinew Strands */
+  const sinewMatCache = new Map();
+  function getSinewStrandMaterial(colorIdx) {
+    if (typeof THREE === 'undefined') return null;
+    const C = BEM.CONFIG;
+    const P = C.PBR_RENDER || {};
+    const mode = P.meatMode || 'chroma-meat';
+    const cIdx = (colorIdx || 0) % C.PALETTE.length;
+    const key = `${cIdx}|${mode}`;
+    if (!sinewMatCache.has(key)) {
+      const layers = computeMeatLayerColors(C.PALETTE[cIdx], mode);
+      const col = mixRgb(layers.fascia, layers.muscleMid, 0.42);
+      const mat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(rgbStr(col)),
+        roughness: 0.12,
+        metalness: 0.0,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06
+      });
+      sinewMatCache.set(key, mat);
+    }
+    return sinewMatCache.get(key);
+  }
+
+  /* Tick animated `uTime` across all active 4-layer wet meat shaders (oozing pores!) */
+  function stepShaderTime(timeSec) {
+    for (const mat of liveUniformMaterials) {
+      if (mat.userData && mat.userData.meatUniforms) {
+        mat.userData.meatUniforms.uTime.value = timeSec;
+      }
+    }
+  }
+
+  /* ---------- 3. Brushed Cast-Iron / Steel / Wood / Char PBR Workshop Materials ---------- */
+  function getBrushedMetalMaps() {
+    if (metalMapsCache) return metalMapsCache;
+    const S = 128;
+    const cv = makeCanvas(S, S);
+    if (!cv || typeof THREE === 'undefined') {
+      metalMapsCache = { bumpMap: null };
+      return metalMapsCache;
+    }
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, S, S);
+    for (let y = 0; y < S; y++) {
+      const v = 110 + ((y * 37) % 36);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(0, y, S, 1);
+    }
+    // Cast-iron micro grain speckles
+    for (let i = 0; i < 220; i++) {
+      const x = (i * 73) % S, y = (i * 41) % S;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.22)';
+      ctx.fillRect(x, y, 2, 2);
+    }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 3);
+    metalMapsCache = { bumpMap: tex };
+    return metalMapsCache;
+  }
+
+  function getMetalMaterial(tint = '#dce6ef', opts = {}) {
+    if (typeof THREE === 'undefined') return null;
+    const key = `${tint}|${opts.roughness || ''}|${opts.metalness || ''}`;
+    if (metalPbrCache.has(key)) return metalPbrCache.get(key);
+    const maps = getBrushedMetalMaps();
+    const isCastIron = tint === '#5c6670' || opts.castIron;
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(tint),
+      metalness: opts.metalness !== undefined ? opts.metalness : (isCastIron ? 0.76 : 0.82),
+      roughness: opts.roughness !== undefined ? opts.roughness : (isCastIron ? 0.46 : 0.28),
+      clearcoat: isCastIron ? 0.12 : 0.35,
+      clearcoatRoughness: 0.25,
+      bumpMap: maps.bumpMap,
+      bumpScale: isCastIron ? 0.018 : 0.008
+    });
+    metalPbrCache.set(key, mat);
+    return mat;
+  }
+
+  function getCharMaterial() {
+    if (charMatCache || typeof THREE === 'undefined') return charMatCache;
+    const maps = getSkinMicroMaps();
+    charMatCache = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color('#4a2012'),
+      roughness: 0.78,
+      metalness: 0.04,
+      clearcoat: 0.12,
+      normalMap: maps.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85)
+    });
+    return charMatCache;
+  }
+
   function getWoodMaterial() {
-    if (woodMatCache) return woodMatCache;
-    const S = CONFIG.MATCAP_SIZE;
+    if (woodPbrCache || typeof THREE === 'undefined') return woodPbrCache;
+    const S = 256;
     const cv = makeCanvas(S, S);
     const ctx = cv.getContext('2d');
-    const g = ctx.createRadialGradient(S * 0.4, S * 0.35, 6, S * 0.5, S * 0.5, S * 0.5);
-    g.addColorStop(0, '#f3d09e');
-    g.addColorStop(0.55, '#c99358');
-    g.addColorStop(1, '#7c4e26');
-    ctx.fillStyle = g;
+    ctx.fillStyle = '#c89256';
     ctx.fillRect(0, 0, S, S);
-    ctx.strokeStyle = 'rgba(105,58,22,0.18)';
-    for (let i = 0; i < 34; i++) {
-      ctx.lineWidth = 1.5 + (i % 3);
+    ctx.strokeStyle = 'rgba(92,50,18,0.22)';
+    for (let i = 0; i < 40; i++) {
+      ctx.lineWidth = 1.4 + (i % 3);
+      const y = (i / 40) * S;
       ctx.beginPath();
-      const y = (i / 34) * S;
       ctx.moveTo(0, y);
-      ctx.bezierCurveTo(S * 0.33, y + Math.sin(i) * 8, S * 0.66, y - Math.cos(i) * 8, S, y);
+      ctx.bezierCurveTo(S * 0.33, y + Math.sin(i) * 7, S * 0.66, y - Math.cos(i) * 7, S, y);
       ctx.stroke();
     }
-    woodMatCache = new THREE.MeshMatcapMaterial({ matcap: new THREE.CanvasTexture(cv) });
-    return woodMatCache;
+    const tex = new THREE.CanvasTexture(cv);
+    woodPbrCache = new THREE.MeshPhysicalMaterial({
+      map: tex,
+      roughness: 0.54,
+      metalness: 0.0,
+      clearcoat: 0.18,
+      clearcoatRoughness: 0.42
+    });
+    return woodPbrCache;
+  }
+
+  /* Perforated Front Die-Plate Texture + Bump for Articulated 3D Mincer */
+  let diePlateTexCache = null;
+  function getMincerDiePlateTextures() {
+    if (diePlateTexCache || typeof THREE === 'undefined') return diePlateTexCache;
+    const S = 256;
+    const colCv = makeCanvas(S, S);
+    const cctx = colCv.getContext('2d');
+    const g = cctx.createRadialGradient(S * 0.42, S * 0.38, 8, S * 0.5, S * 0.5, S * 0.5);
+    g.addColorStop(0, '#eef4f8');
+    g.addColorStop(0.7, '#9aa8b6');
+    g.addColorStop(1, '#586470');
+    cctx.fillStyle = g;
+    cctx.fillRect(0, 0, S, S);
+
+    // Outer machined rim
+    cctx.strokeStyle = '#39434d';
+    cctx.lineWidth = 12;
+    cctx.beginPath();
+    cctx.arc(S * 0.5, S * 0.5, S * 0.45, 0, Math.PI * 2);
+    cctx.stroke();
+
+    // Center auger pin boss
+    cctx.fillStyle = '#4e5964';
+    cctx.beginPath();
+    cctx.arc(S * 0.5, S * 0.5, 16, 0, Math.PI * 2);
+    cctx.fill();
+
+    // Concentric rings of dark perforated extrusion holes (18 holes!)
+    const drawHole = (hx, hy, hr) => {
+      cctx.fillStyle = '#14181d';
+      cctx.beginPath(); cctx.arc(hx, hy, hr, 0, Math.PI * 2); cctx.fill();
+      cctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      cctx.lineWidth = 2;
+      cctx.beginPath(); cctx.arc(hx, hy, hr + 1.5, 0.8, 3.8); cctx.stroke();
+    };
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      drawHole(S * 0.5 + Math.cos(a) * 44, S * 0.5 + Math.sin(a) * 44, 11);
+    }
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + 0.26;
+      drawHole(S * 0.5 + Math.cos(a) * 84, S * 0.5 + Math.sin(a) * 84, 10.5);
+    }
+    const map = new THREE.CanvasTexture(colCv);
+    diePlateTexCache = { map };
+    return diePlateTexCache;
   }
 
   function getFloorTexture() {
@@ -241,14 +650,14 @@
     const S = CONFIG.TILE_TEX_SIZE;
     const cv = makeCanvas(S, S);
     const ctx = cv.getContext('2d');
-    ctx.fillStyle = '#f8efe1';
+    ctx.fillStyle = '#efe3cf';
     ctx.fillRect(0, 0, S, S);
     const g = ctx.createLinearGradient(0, 0, S, S);
-    g.addColorStop(0, '#fffaf0');
-    g.addColorStop(1, '#efe1cc');
+    g.addColorStop(0, '#fbf3e4');
+    g.addColorStop(1, '#e6d5bc');
     ctx.fillStyle = g;
     ctx.fillRect(4, 4, S - 8, S - 8);
-    ctx.strokeStyle = '#dfd0b8';
+    ctx.strokeStyle = '#d3c1a6';
     ctx.lineWidth = 4;
     ctx.strokeRect(2, 2, S - 4, S - 4);
     const tex = new THREE.CanvasTexture(cv);
@@ -258,7 +667,7 @@
     return tex;
   }
 
-  /* Module 6.4: Mutable Wooden Puzzle Tray Surface with Damp Chroma-Juice Contamination Smears! */
+  /* Mutable Wooden Puzzle Tray Surface */
   function createTrayInsetSurface(n) {
     const S = 512;
     const baseCv = makeCanvas(S, S);
@@ -270,10 +679,10 @@
     function paintBase(gridN) {
       const g = bctx.createLinearGradient(0, 0, S, S);
       g.addColorStop(0, '#dfb078');
-      g.addColorStop(1, '#c99257');
+      g.addColorStop(1, '#c58c50');
       bctx.fillStyle = g;
       bctx.fillRect(0, 0, S, S);
-      bctx.strokeStyle = 'rgba(110,64,25,0.12)';
+      bctx.strokeStyle = 'rgba(110,64,25,0.13)';
       bctx.lineWidth = 1.5;
       for (let i = 0; i < 42; i++) {
         const y = (i / 42) * S;
@@ -282,7 +691,7 @@
       const step = S / gridN;
       for (let i = 1; i < gridN; i++) {
         const p = i * step;
-        bctx.strokeStyle = 'rgba(92,50,18,0.42)';
+        bctx.strokeStyle = 'rgba(92,50,18,0.44)';
         bctx.lineWidth = 4;
         bctx.beginPath(); bctx.moveTo(p, 0); bctx.lineTo(p, S); bctx.stroke();
         bctx.beginPath(); bctx.moveTo(0, p); bctx.lineTo(S, p); bctx.stroke();
@@ -291,7 +700,7 @@
         bctx.beginPath(); bctx.moveTo(p + 3, 0); bctx.lineTo(p + 3, S); bctx.stroke();
         bctx.beginPath(); bctx.moveTo(0, p + 3); bctx.lineTo(S, p + 3); bctx.stroke();
       }
-      bctx.strokeStyle = 'rgba(84,46,16,0.38)';
+      bctx.strokeStyle = 'rgba(84,46,16,0.42)';
       bctx.lineWidth = 14;
       bctx.strokeRect(0, 0, S, S);
     }
@@ -307,19 +716,14 @@
           const col = hexToRgb(st.colorHex || '#ff9632');
           const wet = st.wetness || 0;
           const g = ctx.createRadialGradient(u, v, r * 0.1, u, v, r);
-          g.addColorStop(0, rgbStr(col, 0.22 + wet * 0.26));
-          g.addColorStop(0.68, rgbStr(col, 0.14 + wet * 0.14));
+          g.addColorStop(0, rgbStr(col, 0.24 + wet * 0.28));
+          g.addColorStop(0.68, rgbStr(col, 0.15 + wet * 0.15));
           g.addColorStop(1, rgbStr(col, 0));
           ctx.fillStyle = g;
           ctx.beginPath(); ctx.arc(u, v, r, 0, Math.PI * 2); ctx.fill();
-          // Glossy wet highlight micro-droplets while still damp
           if (wet > 0.22) {
-            ctx.fillStyle = `rgba(255,255,255,${(wet * 0.45).toFixed(2)})`;
+            ctx.fillStyle = `rgba(255,255,255,${(wet * 0.48).toFixed(2)})`;
             ctx.beginPath(); ctx.ellipse(u - r * 0.24, v - r * 0.22, r * 0.18, r * 0.09, -0.4, 0, Math.PI * 2); ctx.fill();
-            // Micro-droplet satellite speckles
-            const a = (st.seed || 1) * 1.7;
-            ctx.fillStyle = rgbStr(col, 0.36 * wet);
-            ctx.beginPath(); ctx.arc(u + Math.cos(a) * r * 0.85, v + Math.sin(a) * r * 0.85, 3.2, 0, Math.PI * 2); ctx.fill();
           }
         }
       }
@@ -331,37 +735,78 @@
     return { canvas: cv, texture: tex, redrawStains };
   }
 
-  function createTrayInsetTexture(n) {
-    return createTrayInsetSurface(n).texture;
-  }
-
-  /* Module 6.1: Mutable Butcher-Block Kitchen Board with Score Grooves & Live Drying Puddles */
+  /* ---------- 4. Procedural End-Grain Butcher Block + Dedicated Persistent Viscous `decalCanvas` ---------- */
   function createKitchenBoardSurface() {
-    const W = 768, H = 512;
-    const baseCv = makeCanvas(W, H);
-    const bctx = baseCv.getContext('2d');
-    const cv = makeCanvas(W, H);
-    const ctx = cv.getContext('2d');
-    const tex = typeof THREE !== 'undefined' ? new THREE.CanvasTexture(cv) : null;
+    const W = CONFIG.BOARD_TEX_SIZE, H = CONFIG.BOARD_TEX_H;
+    const woodCv = makeCanvas(W, H);
+    const wctx = woodCv.getContext('2d');
+    const decalCv = makeCanvas(W, H);
+    const dctx = decalCv.getContext('2d');
 
-    function paintBase() {
-      const stripes = 8;
-      const sh = H / stripes;
-      for (let i = 0; i < stripes; i++) {
-        bctx.fillStyle = i % 2 === 0 ? '#e3bc89' : '#d5a76f';
-        bctx.fillRect(0, i * sh, W, sh + 1);
-        bctx.strokeStyle = 'rgba(105,60,24,0.14)';
-        bctx.lineWidth = 2;
-        for (let k = 0; k < 5; k++) {
-          const y = i * sh + (k + 0.5) * (sh / 5);
-          bctx.beginPath(); bctx.moveTo(0, y); bctx.lineTo(W, y + Math.sin(i + k) * 3); bctx.stroke();
+    const woodTex = typeof THREE !== 'undefined' ? new THREE.CanvasTexture(woodCv) : null;
+    const decalTex = typeof THREE !== 'undefined' ? new THREE.CanvasTexture(decalCv) : null;
+
+    function paintEndGrainBase() {
+      // Rich End-Grain Walnut/Maple Checkerboard Butcher Block with annual growth rings + pre-worn knife scratches!
+      const cols = 12, rows = 8;
+      const cw = W / cols, ch = H / rows;
+      const tones = ['#d9ab73', '#c89459', '#b88046', '#e0b782', '#be884e'];
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const idx = (r * 7 + c * 3 + ((r + c) % 2) * 2) % tones.length;
+          const x0 = c * cw, y0 = r * ch;
+          wctx.fillStyle = tones[idx];
+          wctx.fillRect(x0, y0, cw + 0.6, ch + 0.6);
+
+          // End-grain concentric growth ring arcs inside each hardwood block!
+          wctx.save();
+          wctx.beginPath();
+          wctx.rect(x0 + 1, y0 + 1, cw - 2, ch - 2);
+          wctx.clip();
+          const rcx = x0 + ((c * 37) % 2 === 0 ? -cw * 0.2 : cw * 1.2);
+          const rcy = y0 + ((r * 23) % 2 === 0 ? -ch * 0.15 : ch * 1.15);
+          wctx.strokeStyle = 'rgba(82,42,14,0.16)';
+          wctx.lineWidth = 1.6;
+          for (let ring = 10; ring < cw * 1.9; ring += 8) {
+            wctx.beginPath();
+            wctx.arc(rcx, rcy, ring, 0, Math.PI * 2);
+            wctx.stroke();
+          }
+          wctx.restore();
+
+          // Subtle glue-line bevel between end-grain blocks
+          wctx.strokeStyle = 'rgba(74,38,14,0.22)';
+          wctx.lineWidth = 1.2;
+          wctx.strokeRect(x0, y0, cw, ch);
         }
       }
-      bctx.strokeStyle = 'rgba(98,54,22,0.38)';
-      bctx.lineWidth = 10;
-      bctx.strokeRect(22, 22, W - 44, H - 44);
-      ctx.drawImage(baseCv, 0, 0);
-      if (tex) tex.needsUpdate = true;
+
+      // Subtle pre-aged chef knife micro-scratches in center prep zone
+      for (let i = 0; i < 38; i++) {
+        const sx = W * 0.2 + ((i * 97) % (W * 0.6));
+        const sy = H * 0.2 + ((i * 61) % (H * 0.6));
+        const ang = ((i * 1.37) % 1.2) - 0.6;
+        const len = 18 + (i % 5) * 11;
+        wctx.strokeStyle = 'rgba(68,34,12,0.18)';
+        wctx.lineWidth = 1.2;
+        wctx.beginPath();
+        wctx.moveTo(sx - Math.cos(ang) * len, sy - Math.sin(ang) * len);
+        wctx.lineTo(sx + Math.cos(ang) * len, sy + Math.sin(ang) * len);
+        wctx.stroke();
+      }
+
+      // Deep routed perimeter juice groove
+      wctx.strokeStyle = 'rgba(76,38,14,0.48)';
+      wctx.lineWidth = 12;
+      wctx.strokeRect(22, 22, W - 44, H - 44);
+      wctx.strokeStyle = 'rgba(255,232,198,0.28)';
+      wctx.lineWidth = 3;
+      wctx.strokeRect(27, 27, W - 54, H - 54);
+
+      dctx.clearRect(0, 0, W, H);
+      if (woodTex) woodTex.needsUpdate = true;
+      if (decalTex) decalTex.needsUpdate = true;
     }
 
     function worldToUV(lx, lz, halfW, halfD) {
@@ -371,129 +816,147 @@
     function addScoreMark(x1, z1, x2, z2, halfW, halfD) {
       const [u1, v1] = worldToUV(x1, z1, halfW, halfD);
       const [u2, v2] = worldToUV(x2, z2, halfW, halfD);
-      bctx.save();
-      bctx.lineCap = 'round';
-      bctx.strokeStyle = 'rgba(72,34,12,0.52)';
-      bctx.lineWidth = 3.2;
-      bctx.beginPath(); bctx.moveTo(u1, v1); bctx.lineTo(u2, v2); bctx.stroke();
-      bctx.strokeStyle = 'rgba(255,235,204,0.32)';
-      bctx.lineWidth = 1.2;
-      bctx.beginPath(); bctx.moveTo(u1 + 2, v1 + 2); bctx.lineTo(u2 + 2, v2 + 2); bctx.stroke();
-      bctx.restore();
-      ctx.drawImage(baseCv, 0, 0);
-      if (tex) tex.needsUpdate = true;
+      wctx.save();
+      wctx.lineCap = 'round';
+      wctx.strokeStyle = 'rgba(62,28,10,0.58)';
+      wctx.lineWidth = 3.2;
+      wctx.beginPath(); wctx.moveTo(u1, v1); wctx.lineTo(u2, v2); wctx.stroke();
+      wctx.strokeStyle = 'rgba(255,235,204,0.34)';
+      wctx.lineWidth = 1.2;
+      wctx.beginPath(); wctx.moveTo(u1 + 2, v1 + 2); wctx.lineTo(u2 + 2, v2 + 2); wctx.stroke();
+      wctx.restore();
+      if (woodTex) woodTex.needsUpdate = true;
     }
 
-    /* Redraw persistent drying chroma puddles (glossy wet -> matte dried ring over time!) */
+    /* Render viscous merging fluid pools onto dedicated `decalCanvas` (wet gloss -> dark matte over 3s!) */
     function redrawPuddles(puddles, halfW, halfD) {
-      ctx.drawImage(baseCv, 0, 0);
+      dctx.clearRect(0, 0, W, H);
       if (puddles && puddles.length) {
         for (const pd of puddles) {
           const [u, v] = worldToUV(pd.lx, pd.z, halfW, halfD);
-          const wet = pd.wetness || 0;
-          const r = Math.max(8, pd.radius * (0.86 + wet * 0.18) * (W / (halfW * 2)));
-          const col = hexToRgb(pd.colorHex || '#ff9632');
-          const g = ctx.createRadialGradient(u, v, r * 0.12, u, v, r);
-          if (pd.isBurn) {
-            g.addColorStop(0, rgbStr(col, 0.52));
-            g.addColorStop(0.7, rgbStr(col, 0.25));
-            g.addColorStop(1, rgbStr(col, 0));
-          } else if (wet > 0.08) {
-            // Fresh wet glossy chroma puddle!
-            g.addColorStop(0, rgbStr(col, 0.32 + wet * 0.36));
-            g.addColorStop(0.72, rgbStr(col, 0.20 + wet * 0.22));
-            g.addColorStop(1, rgbStr(col, 0));
-          } else {
-            // Dried matte stain ring (darker faint perimeter, lighter evaporated center!)
-            g.addColorStop(0, rgbStr(col, 0.14));
-            g.addColorStop(0.78, rgbStr(col, 0.26));
-            g.addColorStop(1, rgbStr(col, 0));
-          }
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(u, v, r, 0, Math.PI * 2);
-          ctx.fill();
+          const wet = Math.max(0, Math.min(1, pd.wetness || 0));
+          const rBase = Math.max(9, pd.radius * (0.88 + wet * 0.16) * (W / (halfW * 2)));
+          const rawCol = hexToRgb(pd.colorHex || '#ff9632');
+          // Gradually darken by 38% as fluid dries from wet=1 -> wet=0 over 3 seconds!
+          const col = pd.isBurn ? [38, 18, 10] : mixRgb(mixRgb(rawCol, [28, 16, 12], 0.42), rawCol, wet);
+          const seed = pd.seed || 17;
 
-          // Glossy wet specular highlight vanishes smoothly as puddle dries!
-          if (!pd.isBurn && wet > 0.15) {
-            ctx.fillStyle = `rgba(255,255,255,${(wet * 0.62).toFixed(2)})`;
-            ctx.beginPath();
-            ctx.ellipse(u - r * 0.26, v - r * 0.24, r * 0.26, r * 0.12, -0.45, 0, Math.PI * 2);
-            ctx.fill();
+          // Multi-lobe organic viscous pool silhouette so nearby splashes merge naturally
+          for (let lobe = 0; lobe < 3; lobe++) {
+            const ang = seed * 0.7 + lobe * 2.1;
+            const off = lobe === 0 ? 0 : rBase * 0.34;
+            const lu = u + Math.cos(ang) * off;
+            const lv = v + Math.sin(ang) * off * 0.82;
+            const lr = lobe === 0 ? rBase : rBase * (0.52 + (lobe * 0.11));
+
+            const g = dctx.createRadialGradient(lu, lv, lr * 0.1, lu, lv, lr);
+            if (pd.isBurn) {
+              g.addColorStop(0, rgbStr(col, 0.58));
+              g.addColorStop(0.7, rgbStr(col, 0.26));
+              g.addColorStop(1, rgbStr(col, 0));
+            } else if (wet > 0.06) {
+              // Viscous glossy wet fluid pool with thick meniscus edge!
+              g.addColorStop(0, rgbStr(col, 0.48 + wet * 0.36));
+              g.addColorStop(0.76, rgbStr(col, 0.38 + wet * 0.32));
+              g.addColorStop(0.94, rgbStr(mixRgb(col, [20, 10, 12], 0.35), 0.26 + wet * 0.24));
+              g.addColorStop(1, rgbStr(col, 0));
+            } else {
+              // Dried darkened matte stain soaked into end-grain wood fibers
+              g.addColorStop(0, rgbStr(col, 0.24));
+              g.addColorStop(0.78, rgbStr(col, 0.34));
+              g.addColorStop(1, rgbStr(col, 0));
+            }
+            dctx.fillStyle = g;
+            dctx.beginPath();
+            dctx.arc(lu, lv, lr, 0, Math.PI * 2);
+            dctx.fill();
+          }
+
+          // Crisp wet specular fluid meniscus glint (fades to matte as wetness -> 0 over 3s!)
+          if (!pd.isBurn && wet > 0.12) {
+            dctx.fillStyle = `rgba(255,255,255,${(wet * 0.78).toFixed(2)})`;
+            dctx.beginPath();
+            dctx.ellipse(u - rBase * 0.28, v - rBase * 0.24, rBase * 0.28, rBase * 0.11, -0.45, 0, Math.PI * 2);
+            dctx.fill();
+            dctx.fillStyle = `rgba(255,255,255,${(wet * 0.45).toFixed(2)})`;
+            dctx.beginPath();
+            dctx.arc(u + rBase * 0.26, v + rBase * 0.22, Math.max(1.8, rBase * 0.07), 0, Math.PI * 2);
+            dctx.fill();
           }
         }
       }
-      if (tex) tex.needsUpdate = true;
+      if (decalTex) decalTex.needsUpdate = true;
     }
 
     function addStain(lx, lz, colorHex, radius, halfW, halfD, isBurn = false) {
       const [u, v] = worldToUV(lx, lz, halfW, halfD);
       const r = Math.max(10, radius * (W / (halfW * 2)));
-      const col = isBurn ? [48, 24, 14] : hexToRgb(colorHex || '#ff9632');
-      const g = bctx.createRadialGradient(u, v, r * 0.15, u, v, r);
-      g.addColorStop(0, rgbStr(col, isBurn ? 0.48 : 0.26));
-      g.addColorStop(0.7, rgbStr(col, isBurn ? 0.22 : 0.15));
+      const col = isBurn ? [42, 20, 12] : mixRgb(hexToRgb(colorHex || '#ff9632'), [36, 20, 14], 0.38);
+      const g = wctx.createRadialGradient(u, v, r * 0.15, u, v, r);
+      g.addColorStop(0, rgbStr(col, isBurn ? 0.52 : 0.24));
+      g.addColorStop(0.7, rgbStr(col, isBurn ? 0.24 : 0.14));
       g.addColorStop(1, rgbStr(col, 0));
-      bctx.fillStyle = g;
-      bctx.beginPath();
-      bctx.arc(u, v, r, 0, Math.PI * 2);
-      bctx.fill();
-      ctx.drawImage(baseCv, 0, 0);
-      if (tex) tex.needsUpdate = true;
+      wctx.fillStyle = g;
+      wctx.beginPath();
+      wctx.arc(u, v, r, 0, Math.PI * 2);
+      wctx.fill();
+      if (woodTex) woodTex.needsUpdate = true;
     }
 
-    paintBase();
-    return { canvas: cv, texture: tex, reset: paintBase, addScoreMark, addStain, redrawPuddles };
+    paintEndGrainBase();
+    return {
+      canvas: woodCv,
+      texture: woodTex,
+      decalCanvas: decalCv,
+      decalTexture: decalTex,
+      reset: paintEndGrainBase,
+      addScoreMark,
+      addStain,
+      redrawPuddles
+    };
   }
 
-  function getJellyMaterial(colorIdx) {
-    const pal = BEM.CONFIG.PALETTE;
-    const key = colorIdx % pal.length;
-    if (!jellyCache.has(key)) {
-      const mat = new THREE.MeshMatcapMaterial({ matcap: createJellyMatCapTexture(pal[key]) });
-      jellyCache.set(key, mat);
-    }
-    return jellyCache.get(key);
-  }
-
-  function getChromaInteriorMaterial(colorIdx) {
-    const pal = BEM.CONFIG.PALETTE;
-    const key = colorIdx % pal.length;
-    if (!chromaInteriorCache.has(key)) {
-      const mat = new THREE.MeshMatcapMaterial({ matcap: createChromaInteriorTexture(pal[key]) });
-      chromaInteriorCache.set(key, mat);
-    }
-    return chromaInteriorCache.get(key);
-  }
-
-  let shadowTexCache = null;
   function getContactShadowTexture() {
     if (shadowTexCache) return shadowTexCache;
     const cv = makeCanvas(128, 128);
     const ctx = cv.getContext('2d');
     const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 60);
-    g.addColorStop(0, 'rgba(66,38,16,0.44)');
-    g.addColorStop(0.6, 'rgba(66,38,16,0.22)');
-    g.addColorStop(1, 'rgba(66,38,16,0)');
+    g.addColorStop(0, 'rgba(54,30,12,0.42)');
+    g.addColorStop(0.6, 'rgba(54,30,12,0.18)');
+    g.addColorStop(1, 'rgba(54,30,12,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 128, 128);
     shadowTexCache = new THREE.CanvasTexture(cv);
     return shadowTexCache;
   }
 
-  BEM.MatCap = {
+  const PBR = {
     CONFIG,
-    getJellyMaterial,
-    getChromaInteriorMaterial,
-    getMeatMaterial: getChromaInteriorMaterial, // alias for backward API safety (Zero Red Blood!)
+    getSkinMicroMaps,
+    createPieceSkinMaterial,
+    getSharedSkinMaterial,
+    getExposedMeatMaterial,
+    getSinewStrandMaterial,
+    getMincerDiePlateTextures,
+    computeMeatLayerColors,
+    stepShaderTime,
+    getJellyMaterial: getSharedSkinMaterial,          // Zero MatCap left on blocks!
+    getChromaInteriorMaterial: getExposedMeatMaterial,
+    getMeatMaterial: getExposedMeatMaterial,
     getCharMaterial,
     getMetalMaterial,
     getWoodMaterial,
     getFloorTexture,
-    createTrayInsetTexture,
+    createTrayInsetTexture: n => createTrayInsetSurface(n).texture,
     createTrayInsetSurface,
     createKitchenBoardSurface,
     getContactShadowTexture,
-    hexToRgb
+    hexToRgb,
+    mixRgb,
+    rgbStr
   };
+
+  BEM.PBR = PBR;
+  BEM.MatCap = PBR; // Backward-compatible namespace pointing 100% to PBR (Zero MeshMatcapMaterial!)
+  if (typeof module !== 'undefined' && module.exports) module.exports = PBR;
 })(typeof window !== 'undefined' ? window : globalThis);

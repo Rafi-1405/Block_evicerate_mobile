@@ -1,8 +1,7 @@
-/* Block Eviscerate Mobile — Master Configuration (v1.1.0)
- * Style note: Stylized Orthographic 3D (Three.js + Procedural MatCap).
- * Zero Red Blood / Chroma-Juice Only across all bruises, cuts, puddles, and residue.
- * Cute glossy living blocks meet dark-comedy chroma-jelly interiors, 1:1 UV-locked
- * anatomical face bisection, plastic trauma deformation, and persistent dual-room world state.
+/* Block Eviscerate Mobile — Master Configuration (v1.2.0 Phase 1 PBR Overhaul)
+ * Style note: Stylized Orthographic 3D (Three.js r128 PBR + Custom GLSL onBeforeCompile).
+ * Living Dermis Skin (normal/roughness pores + SSS + real-time skin-tenting) +
+ * 4-Layer Wet Meat Cross-Sections + Verlet 3D Sinew Bridges + End-Grain Shadowed Kitchen.
  */
 (function (global) {
   'use strict';
@@ -10,29 +9,29 @@
 
   const CONFIG = {
     APP_NAME: 'Block Eviscerate',
-    APP_VERSION: '1.1.1',
+    APP_VERSION: '1.2.0',
     GITHUB_REPO: 'Rafi-1405/Block_evicerate_mobile',
     SAVE_KEY: 'bem.state.v2',
 
-    // Vivid glossy candy-jelly exterior palette (12 distinct living chroma hues)
+    // Vivid living block dermis palette (12 distinct organic hues)
     PALETTE: [
       '#ff6347', // coral tangerine
       '#ff9632', // sunny orange
       '#ffc933', // lemon drop
       '#9bd638', // lime gummy
-      '#39c46a', // mint jelly
+      '#39c46a', // mint dermis
       '#1cb8ac', // teal soda
       '#34aef2', // sky blue
       '#4f78ff', // cobalt berry
       '#8462f5', // grape jam
-      '#c362ef', // orchid jelly
+      '#c362ef', // orchid dermis
       '#ff5ca8', // bubble gum
       '#f26d85'  // guava pink
     ],
 
     // Board geometry (world units)
     BOARD: {
-      insetWorld: 4.3,     // inner playable square size stays constant across 4x4..7x7
+      insetWorld: 4.3,
       railWidth: 0.30,
       railHeight: 0.40,
       surfY: 0.14,
@@ -40,26 +39,49 @@
       defaultSize: 4
     },
 
-    // ExtrudeGeometry parameters (scaled cleanly to world units; preserves crisp bevels)
+    // Phase 1 Orthographic Visibility Rule: pronounced organic bevels (bevelSegments >= 4)
     SLAB: {
-      depth: 0.36,
-      bevelThickness: 0.052,
-      bevelSize: 0.034,
-      bevelSegments: 3,
+      depth: 0.38,
+      bevelThickness: 0.082,
+      bevelSize: 0.064,
+      bevelSegments: 5,
       curveSegments: 10,
-      minHeight: 0.08
+      minHeight: 0.09
+    },
+
+    // Phase 1 PBR, Custom GLSL, Skin-Tenting, Verlet Sinews & Shadow Rig Parameters
+    PBR_RENDER: {
+      meatMode: 'chroma-meat', // 'chroma-meat' (block HSL derived) | 'raw-anatomical' (crimson switch)
+      skinRoughness: 0.42,
+      skinClearcoat: 0.25,
+      skinClearcoatRoughness: 0.22,
+      skinNormalScale: 0.42,
+      sssStrength: 0.38,
+      meatRoughness: 0.15,
+      meatClearcoat: 1.0,
+      meatClearcoatRoughness: 0.08,
+      cutNoiseDisplacement: 0.036,
+      cutJaggedSteps: 7,       // >= 4 multi-octave organic jagged subdivisions along blade path
+      cutJaggedAmp: 0.052,
+      tentRadius: 0.78,
+      tentDepth: 0.11,
+      sinewMinCount: 6,
+      sinewMaxCount: 10,
+      sinewRecoilSec: 0.18,    // controlled 180ms micro-recoil stretch before sequential snap
+      sinewSnapEndSec: 0.36,
+      shadowMapSize: 1024
     },
 
     // Station world X anchors (seamless horizontal 3D workshop!)
     STATIONS: {
-      puzzleX: 0.45,            // slight right shift frames Tray + full Container cleanly on portrait mobile
-      containerRailMinX: 3.35,  // tucked right beside tray so it never looks like a severed grey box!
+      puzzleX: 0.45,
+      containerRailMinX: 3.35,
       containerRailMaxX: 9.8,
       kitchenX: 13.5,
       bowlX: 25.5
     },
 
-    // Orthographic camera defaults (aspect-aware framing computed in engine3d.js)
+    // Orthographic camera defaults
     CAMERA: {
       frustumSize: 13.8,
       minVisibleWidthPuzzle: 7.45,
@@ -68,7 +90,7 @@
       minZoom: 0.58,
       maxZoom: 2.45,
       defaultYaw: 0.0,
-      defaultPitch: 1.06,  // ~61 deg crisp orthographic view with clear vertical staging margin
+      defaultPitch: 1.04,
       minPitch: 0.32,
       maxPitch: 1.48,
       distance: 18
@@ -84,44 +106,44 @@
       boardHalfD: 2.35,
       bowlRadius: 2.55,
       slamThreshold: 6.2,
-      maxParticles: 240,
+      maxParticles: 260,
       maxDiceCubes: 160,
-      maxPuddles: 56,
+      maxPuddles: 64,
       maxTrayStains: 42,
       maxRibbons: 72
     },
 
     // Module 6: Auto-Grinding Meat Grinder & Wall-Occlusion Audio
     GRINDER: {
-      xOffset: -3.25,     // relative to kitchenX
-      zPos: 0.45,
-      hopperRadius: 0.95,
+      xOffset: -3.15,
+      zPos: 0.42,
+      hopperRadius: 1.02,
       jobDurationSec: 5.5,
-      ribbonsPerJob: 7,
+      ribbonsPerJob: 8,
       churnIntervalSec: 0.34,
       screamIntervalSec: 1.15
     },
 
     AUDIO_OCCLUSION: {
       activeCutoffHz: 20000,
-      occludedCutoffHz: 540,  // 480Hz - 650Hz low-pass through room wall
+      occludedCutoffHz: 540,
       occludedQ: 1.2,
       activeGain: 1.0,
-      occludedGain: 0.25,     // ~ -12 dB (within -10dB to -14dB)
-      occludedPan: 0.55,      // stereo pan toward adjacent room wall
+      occludedGain: 0.25,
+      occludedPan: 0.55,
       occludedReverbSend: 0.32,
-      rampSec: 0.18           // 180ms smooth unmuffle ramp
+      rampSec: 0.18
     },
 
-    // Module 8: Sub-Lethal Trauma, Plastic Deformation & Bruising
+    // Module 8 & Phase 1: Sub-Lethal Trauma, Plastic Deformation & 3-Second Viscous Stain Drying
     DEFORM: {
-      segsPerUnit: 5,         // 4-6 deformable vertices per grid unit edge
-      yieldThreshold: 0.32,   // impacts above this bake permanent plastic dentOffsets[]
-      maxDentRatio: 0.34,     // prevents self-intersection on deep dents
+      segsPerUnit: 5,
+      yieldThreshold: 0.32,
+      maxDentRatio: 0.34,
       bruiseLightnessDelta: -0.28,
       bruiseHueShiftDeg: 12,
-      wetnessInitialSec: 14.0,
-      puddleDrySec: 12.0,
+      wetnessInitialSec: 12.0,
+      puddleDrySec: 3.0,      // viscous splashes darken/matte over 3.0s as they dry!
       squeezeHoldSec: 0.22,
       tenderizerStiffnessMult: 0.65,
       minSpringStiffness: 0.18
@@ -139,7 +161,6 @@
       witnessGrinderPerSec: 0.09
     },
 
-    // Full theatrical cutscenes (2.0s - 4.0s) with Skip support
     CUTSCENES: {
       enabled: true,
       arrivalDur: 2.2,
@@ -152,11 +173,10 @@
       moldCastDur: 2.3
     },
 
-    // All 15 tools available from minute 1 (zero progression!)
     TOOLS: [
       { id: 'hand',        name: 'Hand',        icon: '✋', scope: 'both',    gesture: 'drag',   cat: 'move',     desc: 'Pick up, slam hard, or hold-to-squeeze blocks' },
-      { id: 'scissors',    name: 'Scissors',    icon: '✂️', scope: 'both',    gesture: 'swipe',  cat: 'cut',      desc: '1:1 UV-locked face cuts; short pinch leaves score line' },
-      { id: 'knife',       name: 'Chef Knife',  icon: '🔪', scope: 'both',    gesture: 'swipe',  cat: 'cut',      desc: 'Clean arbitrary-angle slices; shallow nick scores skin' },
+      { id: 'scissors',    name: 'Scissors',    icon: '✂️', scope: 'both',    gesture: 'swipe',  cat: 'cut',      desc: 'Tents & whitens skin, then slices 4-layer wet meat' },
+      { id: 'knife',       name: 'Chef Knife',  icon: '🔪', scope: 'both',    gesture: 'swipe',  cat: 'cut',      desc: 'Organic jagged cuts with snapping 3D sinew strands' },
       { id: 'cleaver',     name: 'Cleaver',     icon: '🪓', scope: 'kitchen', gesture: 'swipe',  cat: 'cut',      desc: 'Heavy chop or toggle Flat-Slap for blunt bruises' },
       { id: 'tenderizer',  name: 'Tenderizer',  icon: '🥩', scope: 'kitchen', gesture: 'tap',    cat: 'smash',    desc: 'Waffle-dent & bruise without severing; softens stiffness' },
       { id: 'mincer',      name: 'Mincer',      icon: '⚙️', scope: 'kitchen', gesture: 'tap',    cat: 'cut',      desc: 'Dice any block into tumbling 3D minced cubes' },
@@ -171,14 +191,12 @@
       { id: 'bandage',     name: 'Patch-Up',    icon: '🩹', scope: 'kitchen', gesture: 'tap',    cat: 'mercy',    desc: 'Stitch & soothe traumatized blocks into tray helpers' }
     ],
 
-    // 3 Splat & Juice Distillery physics sauces
     SAUCES: {
       ice:    { id: 'ice',    name: 'Ice-Slick Glaze',  color: '#63d8ff', friction: 0.975, bounce: 0.35, desc: 'Blocks glide smoothly across the table' },
       glue:   { id: 'glue',   name: 'Glue-Trap Syrup',  color: '#ffbe3b', friction: 0.62,  bounce: 0.08, desc: 'Sticky syrup snaps & holds squirming blocks' },
       bounce: { id: 'bounce', name: 'Rubber Juice',     color: '#6cf058', friction: 0.91,  bounce: 0.86, desc: 'Blocks ricochet wildly with elastic bounce' }
     },
 
-    // Mold Press shapes cast from minced cubes
     MOLDS: [
       { id: 'plug1',  name: '1x1 Plug',   cells: [[0, 0]] },
       { id: 'bar2',   name: '2x1 Bar',    cells: [[0, 0], [1, 0]] },
@@ -187,7 +205,6 @@
       { id: 'sq4',    name: '2x2 Patty',  cells: [[0, 0], [1, 0], [0, 1], [1, 1]] }
     ],
 
-    // All 10 zero-progression branch loops & their logical preconditions
     LOOPS: [
       { id: 'kitchen',   name: 'Kitchen Prep',      need: 'Toss at least 1 block into the Container' },
       { id: 'mold',      name: 'Mold Press',        need: 'Mince, grind, or smash blocks into pulp first' },

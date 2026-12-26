@@ -463,15 +463,25 @@
       const parts = BEM.Puzzle.partsFor(target.cells, axis, k);
       if (parts.length < 2) return false;
 
-      // Exact seam coordinate in parent's unscaled local polygon space
+      // Exact seam coordinate in parent's unscaled local polygon space + multi-octave jagged contour!
       const seamX = (k - target.w * 0.5) * cellS;
       const seamZ = (k - target.h * 0.5) * cellS;
       const pb = BEM.PolyCut.polygonBounds(target.poly);
-      const cutSeg = axis === 'v'
-        ? [[[seamX, pb.minY], [seamX, pb.maxY]]]
-        : [[[pb.minX, seamZ], [pb.maxX, seamZ]]];
+      const rawA = axis === 'v' ? [seamX, pb.minY] : [pb.minX, seamZ];
+      const rawB = axis === 'v' ? [seamX, pb.maxY] : [pb.maxX, seamZ];
+      const jagPts = BEM.PolyCut.createJaggedSegment(rawA, rawB, target.id * 17 + k, 0.032, 6);
+      const segEntry = [rawA, rawB];
+      segEntry.a = rawA; segEntry.b = rawB; segEntry.jagged = jagPts;
+      const cutSeg = [segEntry];
+
+      // Also slice parent's physical polygon with organic jagged contour so 3D meat wall has ragged teeth!
+      const polySplit = axis === 'v'
+        ? BEM.PolyCut.splitPolygonByLine(target.deformedPoly || target.poly, seamX, pb.minY - 1, seamX, pb.maxY + 1, { jaggedAmp: 0.032, jaggedSteps: 6 })
+        : BEM.PolyCut.splitPolygonByLine(target.deformedPoly || target.poly, pb.minX - 1, seamZ, pb.maxX + 1, seamZ, { jaggedAmp: 0.032, jaggedSteps: 6 });
+      const exactCutSegs = (polySplit.cuts && polySplit.cuts.length) ? polySplit.cuts : cutSeg;
 
       const executeSplit = () => {
+        engine.clearPieceSkinTenting();
         const idx = world.puzzlePieces.indexOf(target);
         if (idx < 0) return;
         world.puzzlePieces.splice(idx, 1);
@@ -479,10 +489,7 @@
         const ci = world.conveyorPieces.indexOf(target);
         if (ci >= 0) world.conveyorPieces.splice(ci, 1);
 
-        // Coat tool blade in this block's chroma-juice color!
         world.setToolGrime(world.activeTool, target.colorIdx, cj.base);
-
-        // If cut happened directly on the tray, leave damp chroma smear!
         if (target.gridPos) {
           world.addTrayStain(target.wx, target.wz, cj.base, 0.36, 0.95);
         }
@@ -498,13 +505,32 @@
         const dirZ = axis === 'h' ? 1 : 0;
         const nextTrauma = Math.min(1, (target.traumaLevel || 0) + C.TRAUMA.cutDelta);
 
-        // Compute each child's exact UV shift using pt.x0 / pt.y0 (original pre-normalized grid origin!)
+        // Spawn 3D Elastic Verlet Sinew Strands bridging the severed Puzzle block halves!
+        const scT = target.scale || 1;
+        engine.spawnSinewStrands({
+          x1: target.wx + rawA[0] * scT,
+          z1: target.wz + rawA[1] * scT,
+          x2: target.wx + rawB[0] * scT,
+          z2: target.wz + rawB[1] * scT,
+          nx: dirX,
+          nz: dirZ,
+          colorIdx: target.colorIdx,
+          baseY: C.BOARD.surfY,
+          height: C.SLAB.depth * scT
+        });
+
+        // Compute each child's exact UV shift using pt.x0 / pt.y0 & attach ragged cut polygon!
         const built = parts.map((pt, pi) => {
           const shiftX = ((pt.x0 || 0) + pt.w * 0.5 - target.w * 0.5) * cellS;
           const shiftZ = ((pt.y0 || 0) + pt.h * 0.5 - target.h * 0.5) * cellS;
           const nc = BEM.Puzzle.normCells(pt.cells);
-          const childPoly = BEM.PolyCut.polyominoToPolygon(nc.cells, cellS, 0.045);
-          const childRig = BEM.PolyCut.inheritFaceRig(target.faceRig, childPoly, [shiftX, shiftZ], cutSeg, null);
+          let childPoly = BEM.PolyCut.polyominoToPolygon(nc.cells, cellS, 0.045);
+          // Match ragged split polygon if available so 3D seam displays organic jagged flesh contour
+          const candList = (axis === 'v' ? (pt.side === 0 ? polySplit.left : polySplit.right) : (pt.side === 1 ? polySplit.left : polySplit.right)) || [];
+          if (candList.length === 1) {
+            childPoly = BEM.PolyCut.recenterPolygon(candList[0]).poly;
+          }
+          const childRig = BEM.PolyCut.inheritFaceRig(target.faceRig, childPoly, [shiftX, shiftZ], exactCutSegs, null);
           const childDecals = BEM.PolyCut.inheritTraumaDecals(target.traumaDecals, childPoly, [shiftX, shiftZ]);
           return { pt, pi, shiftX, shiftZ, childPoly, childRig, childDecals };
         });
@@ -549,6 +575,8 @@
       };
 
       target.mood = 'strain';
+      // Visibly pull and whiten the block's skin along the seam right before Surgical Cut snips!
+      engine.setPieceSkinTenting(target, axis === 'v' ? seamX : 0, axis === 'h' ? seamZ : 0, axis === 'v' ? 0 : 1, axis === 'v' ? 1 : 0, 0.92);
       cutscenes.playSurgicalCut(target.wx, target.wz, cj.base, executeSplit);
       return true;
     }
@@ -755,9 +783,32 @@
         return;
       }
 
+      // Phase 1.2: Live Vertex-Shader Skin-Tenting & Stress-Whitening while Scissors/Blades press across a block!
+      if (world.activeStation === 'puzzle' && ptr.swipeStart && (world.activeTool === 'scissors' || world.activeTool === 'knife')) {
+        const mx = (xz.x + ptr.swipeStart.x) * 0.5, mz = (xz.z + ptr.swipeStart.z) * 0.5;
+        const hit = pickPuzzlePiece(mx, mz) || pickPuzzlePiece(xz.x, xz.z);
+        if (hit) {
+          const sc = hit.scale || 1;
+          const dDrag = Math.hypot(xz.x - ptr.swipeStart.x, xz.z - ptr.swipeStart.z);
+          engine.setPieceSkinTenting(
+            hit,
+            (xz.x - hit.wx) / sc,
+            (xz.z - hit.wz) / sc,
+            xz.x - ptr.swipeStart.x,
+            xz.z - ptr.swipeStart.z,
+            Math.min(1.0, 0.30 + dDrag * 0.70)
+          );
+          hit.mood = 'strain';
+        } else {
+          engine.clearPieceSkinTenting();
+        }
+      }
+
       if (world.activeStation === 'kitchen' && ptr.swipeStart) {
         const t = world.activeTool;
-        if (t === 'grater' || t === 'torch' || t === 'drill') {
+        if (t === 'scissors' || t === 'knife' || (t === 'cleaver' && !world.bluntFlatMode)) {
+          loops.updateBladeTentingAt(xz.x, xz.z, ptr.swipeStart.x, ptr.swipeStart.z);
+        } else if (t === 'grater' || t === 'torch' || t === 'drill') {
           if (Math.hypot(xz.x - ptr.lastXZ.x, xz.z - ptr.lastXZ.z) > 0.35) {
             loops.applyPointTool(t, xz.x, xz.z);
             ptr.lastXZ = xz;
@@ -778,6 +829,7 @@
     function endPointer(e) {
       if (!ptr.active.has(e.pointerId)) return;
       ptr.active.delete(e.pointerId);
+      engine.clearPieceSkinTenting();
       const xz = engine.screenToBoardXZ(e.clientX, e.clientY, 0.14);
 
       if (ptr.draggingContainer) {
@@ -1337,6 +1389,30 @@
         engine.camState.targetZ = engine.camState.wantZ;
         engine.camState.zoom = engine.camState.wantZoom;
         stepFrame(1 / 30, false);
+      } else if (demo === 'sinews') {
+        // Capture freshly severed Kitchen halves mid-180ms recoil with active 3D Verlet Sinew Strands & Skin-Tenting!
+        cutscenes.skip();
+        C.CUTSCENES.enabled = false;
+        world.puzzlePieces.filter(q => !q.inContainer).slice(0, 3).forEach(q => tossPieceIntoContainer(q));
+        loops.slideToKitchen();
+        for (let i = 0; i < 12; i++) stepFrame(1 / 30, true);
+        if (world.kitchenPieces[0]) {
+          const p0 = world.kitchenPieces[0];
+          loops.sliceKitchenAlongLine(p0.body.x - 1.4, p0.body.z - 1.4, p0.body.x + 1.4, p0.body.z + 1.4, 'scissors');
+        }
+        if (world.kitchenPieces[0]) {
+          const pt = world.kitchenPieces[0];
+          loops.updateBladeTentingAt(pt.body.x + 0.1, pt.body.z + 0.1, pt.body.x - 0.6, pt.body.z - 0.5);
+        }
+        if (world.kitchenPieces[1]) {
+          loops.feedMeatGrinder(world.kitchenPieces[1]);
+        }
+        // Step 0.15s (right at peak 180ms micro-recoil stretch so all 3D Verlet sinew strands are taut & visible!)
+        for (let i = 0; i < 5; i++) stepFrame(0.03, true);
+        engine.camState.targetX = engine.camState.wantX;
+        engine.camState.targetZ = engine.camState.wantZ;
+        engine.camState.zoom = 1.12;
+        stepFrame(0.01, false);
       } else if (demo === 'grinder-occluded') {
         cutscenes.skip();
         C.CUTSCENES.enabled = false;
@@ -1370,6 +1446,9 @@
         bowlCount: world.bowlItems.length,
         puddlesCount: world.kitchenPuddles.length,
         trayStainsCount: world.trayStains.length,
+        sinewCount: engine.state.sinews.length,
+        tentActive: !!(engine.state.activeTentPiece && engine.state.activeTentPiece.vis && engine.state.activeTentPiece.vis.tentStrength > 0),
+        meatMode: C.PBR_RENDER.meatMode,
         toolGrime: world.toolGrime,
         grinder: {
           active: !!world.grinder.activeJob,

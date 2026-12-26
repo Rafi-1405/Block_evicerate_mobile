@@ -371,19 +371,26 @@
     return { hasAnyFace, coverage, hasLeftEye, hasRightEye, hasMouth, bisected };
   }
 
-  /* Deterministic jagged contour points along a cut chord */
-  function createJaggedSegment(a, b, seed = 1, amp = CONFIG.JAGGED_AMP) {
+  /* Deterministic 3-octave FBM organic jagged contour points along a cut chord (steps >= 6) */
+  function createJaggedSegment(a, b, seed = 1, amp = 0.048, minSteps = 6) {
     const dx = b[0] - a[0], dz = b[1] - a[1];
     const len = Math.hypot(dx, dz);
     if (len < 0.08) return [a, b];
     const nx = -dz / len, nz = dx / len;
-    const steps = Math.max(3, Math.min(10, Math.round(len * 5)));
+    const steps = Math.max(minSteps, Math.min(14, Math.round(len * 7)));
+    const safeAmp = Math.min(amp, len * 0.082);
     const pts = [[a[0], a[1]]];
+    const phase = (seed % 97) * 0.413 + (a[0] + b[0]) * 1.9 + (a[1] + b[1]) * 2.7;
     for (let i = 1; i < steps; i++) {
       const t = i / steps;
-      const hash = Math.sin((seed * 13.7 + i * 7.31) * 43758.5453);
-      const jitter = (hash - Math.floor(hash) - 0.5) * 2 * amp;
-      pts.push([a[0] + dx * t + nx * jitter, a[1] + dz * t + nz * jitter]);
+      const env = Math.sin(Math.PI * t); // tapers cleanly to 0 at outer skin boundary!
+      // 3-octave organic fleshy tear noise (low swell + mid ragged tooth + fine tissue shred)
+      const o1 = Math.sin(t * 7.3 + phase) * 0.52;
+      const o2 = Math.sin(t * 17.9 - phase * 1.7) * 0.31;
+      const hRaw = Math.sin((seed * 19.3 + i * 11.17) * 43758.5453);
+      const o3 = ((hRaw - Math.floor(hRaw)) - 0.5) * 0.44;
+      const disp = (o1 + o2 + o3) * safeAmp * env;
+      pts.push([a[0] + dx * t + nx * disp, a[1] + dz * t + nz * disp]);
     }
     pts.push([b[0], b[1]]);
     return pts;
@@ -393,30 +400,38 @@
   function inheritFaceRig(parentRig, childPoly, centroidShift, cutSegments = [], missingDir = null) {
     if (!parentRig) return null;
     const cx = centroidShift[0], cz = centroidShift[1];
-    // Transform inherited cut edges into child local space + add fresh cut segments
     const cutEdges = [];
+    const cb = polygonBounds(childPoly);
+    const inChildBox = pt =>
+      pt[0] >= cb.minX - 0.08 && pt[0] <= cb.maxX + 0.08 &&
+      pt[1] >= cb.minY - 0.08 && pt[1] <= cb.maxY + 0.08;
+
+    const clipJaggedToChild = jag => {
+      const kept = jag.filter(inChildBox);
+      return kept.length >= 2 ? kept : null;
+    };
+
     if (Array.isArray(parentRig.cutEdges)) {
       for (const ce of parentRig.cutEdges) {
-        const na = [ce.a[0] - cx, ce.a[1] - cz];
-        const nb = [ce.b[0] - cx, ce.b[1] - cz];
-        const mid = [(na[0] + nb[0]) * 0.5, (na[1] + nb[1]) * 0.5];
-        if (Math.hypot(mid[0], mid[1]) < 4.5) {
-          cutEdges.push({
-            a: na,
-            b: nb,
-            jagged: ce.jagged ? ce.jagged.map(pt => [pt[0] - cx, pt[1] - cz]) : [na, nb]
-          });
+        const rawJ = ce.jagged ? ce.jagged.map(pt => [pt[0] - cx, pt[1] - cz]) : [[ce.a[0] - cx, ce.a[1] - cz], [ce.b[0] - cx, ce.b[1] - cz]];
+        const trimmed = clipJaggedToChild(rawJ);
+        if (trimmed) {
+          cutEdges.push({ a: trimmed[0], b: trimmed[trimmed.length - 1], jagged: trimmed });
         }
       }
     }
     cutSegments.forEach((seg, idx) => {
-      const na = [seg[0][0] - cx, seg[0][1] - cz];
-      const nb = [seg[1][0] - cx, seg[1][1] - cz];
-      cutEdges.push({
-        a: na,
-        b: nb,
-        jagged: createJaggedSegment(na, nb, idx + 1 + Math.round(Math.abs(cx * 100 + cz * 37)))
-      });
+      const rawA = seg.a || seg[0];
+      const rawB = seg.b || seg[1];
+      const na = [rawA[0] - cx, rawA[1] - cz];
+      const nb = [rawB[0] - cx, rawB[1] - cz];
+      const jag = seg.jagged
+        ? seg.jagged.map(pt => [pt[0] - cx, pt[1] - cz])
+        : createJaggedSegment(na, nb, idx + 1 + Math.round(Math.abs(rawA[0] * 71 + rawB[1] * 43)));
+      const trimmed = clipJaggedToChild(jag);
+      if (trimmed) {
+        cutEdges.push({ a: trimmed[0], b: trimmed[trimmed.length - 1], jagged: trimmed });
+      }
     });
 
     const childRig = {
@@ -574,14 +589,20 @@
     return cleanPoly(out);
   }
 
-  /* Exact concave-capable 2D polygon splitter by infinite line through (ax,ay)->(bx,by) */
-  function splitPolygonByLine(rawPoly, ax, ay, bx, by) {
+  /* Exact concave-capable 2D polygon splitter by infinite line through (ax,ay)->(bx,by)
+   * Injects complementary multi-octave organic jagged vertices (steps >= 6) along every interior cut chord!
+   */
+  function splitPolygonByLine(rawPoly, ax, ay, bx, by, opts = {}) {
     const poly = ensureCCW(cleanPoly(rawPoly));
     const n = poly.length;
-    if (n < 3) return { left: [], right: [], cuts: [] };
+    if (n < 3) return { left: [], right: [], cuts: [], jaggedCuts: [] };
     const lx = bx - ax, ly = by - ay;
     const len = Math.hypot(lx, ly);
-    if (len < 1e-6) return { left: [poly], right: [], cuts: [] };
+    if (len < 1e-6) return { left: [poly], right: [], cuts: [], jaggedCuts: [] };
+    const P = (BEM.CONFIG && BEM.CONFIG.PBR_RENDER) || {};
+    const useJagged = opts.jagged !== false;
+    const jagAmp = opts.jaggedAmp !== undefined ? opts.jaggedAmp : (P.cutJaggedAmp !== undefined ? P.cutJaggedAmp : 0.052);
+    const jagSteps = opts.jaggedSteps || P.cutJaggedSteps || 7;
     const ux = lx / len, uy = ly / len;
     const nx = -uy, ny = ux;
     const dist = p => (p[0] - ax) * nx + (p[1] - ay) * ny;
@@ -636,12 +657,25 @@
 
     hits.sort((a, b) => a.proj - b.proj);
     const pairOf = new Map();
+    const bridgeOf = new Map();
     const cutSegments = [];
+    const jaggedCuts = [];
     for (let k = 0; k < hits.length; k += 2) {
       const a = hits[k], b = hits[k + 1];
       pairOf.set(a.idx, b.idx);
       pairOf.set(b.idx, a.idx);
-      cutSegments.push([a.pt, b.pt]);
+      const seed = Math.round(Math.abs((a.pt[0] * 73 + a.pt[1] * 37 + b.pt[0] * 53 + b.pt[1] * 97) * 10)) + k + 1;
+      const jag = useJagged ? createJaggedSegment(a.pt, b.pt, seed, jagAmp, jagSteps) : [a.pt, b.pt];
+      const midFwd = jag.slice(1, -1);
+      const midRev = midFwd.slice().reverse();
+      bridgeOf.set(a.idx + ':' + b.idx, midFwd);
+      bridgeOf.set(b.idx + ':' + a.idx, midRev);
+      const segObj = [a.pt, b.pt];
+      segObj.a = a.pt;
+      segObj.b = b.pt;
+      segObj.jagged = jag;
+      cutSegments.push(segObj);
+      jaggedCuts.push({ a: a.pt, b: b.pt, jagged: jag });
     }
 
     function extractSide(targetSide) {
@@ -668,10 +702,14 @@
           visited.add(step);
           const mate = pairOf.get(step);
           if (mate === undefined) break;
+          const midPts = bridgeOf.get(step + ':' + mate);
+          if (midPts && midPts.length) {
+            for (let m = 0; m < midPts.length; m++) loop.push(midPts[m]);
+          }
           cur = mate;
           if (cur === start) break;
         }
-        const cleaned = cleanPoly(loop);
+        const cleaned = cleanPoly(loop, useJagged);
         if (cleaned.length >= 3 && Math.abs(signedArea(cleaned)) >= CONFIG.MIN_POLY_AREA) {
           polys.push(ensureCCW(cleaned));
         }
@@ -682,7 +720,8 @@
     return {
       left: extractSide(1),
       right: extractSide(-1),
-      cuts: cutSegments
+      cuts: cutSegments,
+      jaggedCuts
     };
   }
 

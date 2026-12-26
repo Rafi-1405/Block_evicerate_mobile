@@ -229,13 +229,35 @@
       return true;
     }
 
-    /* Module 7 & 8: Arbitrary-Angle 2D-to-3D Polygon Slicing with:
+    /* Phase 1.2: Real-Time Blade Skin-Tenting & Stress-Whitening During Swipe Drag! */
+    function updateBladeTentingAt(wx, wz, startX, startZ) {
+      const mx = (wx + startX) * 0.5, mz = (wz + startZ) * 0.5;
+      const hit = pickKitchenPieceAt(mx, mz) || pickKitchenPieceAt(wx, wz);
+      if (!hit) {
+        engine.clearPieceSkinTenting();
+        return null;
+      }
+      const rot = hit.body.rotY;
+      const sc = hit.body.footprintScale || 1;
+      const cs = Math.cos(-rot), sn = Math.sin(-rot);
+      const dx = (wx - hit.body.x) / sc, dz = (wz - hit.body.z) / sc;
+      const lx = dx * cs - dz * sn, lz = dx * sn + dz * cs;
+      const sdx = wx - startX, sdz = wz - startZ;
+      const dragLen = Math.hypot(sdx, sdz);
+      const ldx = sdx * cs - sdz * sn, ldz = sdx * sn + sdz * cs;
+      const strength = Math.min(1.0, 0.32 + dragLen * 0.65);
+      hit.mood = hit.traumaLevel >= 0.86 ? 'rolled' : 'strain';
+      engine.setPieceSkinTenting(hit, lx, lz, ldx || 1, ldz || 0, strength);
+      return hit;
+    }
+
+    /* Module 7, 8 & Phase 1: Arbitrary-Angle 2D-to-3D Polygon Slicing with:
+     * - Multi-octave jagged cut contours + 3D Elastic Verlet Sinew Bridges (180ms recoil + sequential snap!)
      * - 1:1 Anti-Mitosis UV-locked Face-Bisection (NEVER spawns duplicate faces!)
-     * - Faceless offcut & shock toward missing limb
-     * - Aborted-cut non-severing score lines when swipe nicks without fully cutting through
-     * - Tool blade chroma-juice grime coating & glossy drying puddles (Zero Red Blood!)
+     * - Aborted-cut non-severing score lines + persistent viscous 3s-drying puddles!
      */
     function sliceKitchenAlongLine(x1, z1, x2, z2, toolId) {
+      engine.clearPieceSkinTenting();
       // Secondary Blunt Flat-Slap toggle on Cleaver!
       if (toolId === 'cleaver' && world.bluntFlatMode) {
         const hit = pickKitchenPieceAt((x1 + x2) * 0.5, (z1 + z2) * 0.5);
@@ -354,6 +376,8 @@
           }
         }
 
+        const spawnedLeft = [];
+        const spawnedRight = [];
         for (const item of built) {
           const wx = p.body.x + (item.rec.centroid[0] * csF - item.rec.centroid[1] * snF) * sc;
           const wz = p.body.z + (item.rec.centroid[0] * snF + item.rec.centroid[1] * csF) * sc;
@@ -379,12 +403,33 @@
             z: wz,
             rotY: rot
           });
+          if (item.sideDir > 0) spawnedLeft.push(child);
+          else spawnedRight.push(child);
+          // Controlled 180ms micro-recoil separation while Verlet sinews stretch & snap!
           BEM.Physics3D.applySliceImpulse(
             child.body,
             nx * item.sideDir,
             nz * item.sideDir,
-            isCleaver ? BEM.Physics3D.CONFIG.CLEAVER_IMPULSE : BEM.Physics3D.CONFIG.SLICE_IMPULSE
+            (isCleaver ? BEM.Physics3D.CONFIG.CLEAVER_IMPULSE : BEM.Physics3D.CONFIG.SLICE_IMPULSE) * 0.78
           );
+        }
+
+        // Phase 1.2: Spawn 6-10 Tapered 3D Elastic Verlet Sinew Strands anchored directly to the separating meat walls!
+        for (const seg of res.cuts) {
+          const sa = seg.a || seg[0], sb = seg.b || seg[1];
+          const w1x = p.body.x + (sa[0] * csF - sa[1] * snF) * sc;
+          const w1z = p.body.z + (sa[0] * snF + sa[1] * csF) * sc;
+          const w2x = p.body.x + (sb[0] * csF - sb[1] * snF) * sc;
+          const w2z = p.body.z + (sb[0] * snF + sb[1] * csF) * sc;
+          engine.spawnSinewStrands({
+            x1: w1x, z1: w1z, x2: w2x, z2: w2z,
+            nx, nz,
+            pieceA: spawnedRight[0] || null,
+            pieceB: spawnedLeft[0] || null,
+            colorIdx: p.colorIdx,
+            baseY: Math.max(0.06, p.body.y),
+            height: (p.extrudeH || C.SLAB.depth) * p.body.heightScale
+          });
         }
       }
 
@@ -1212,6 +1257,7 @@
       dumpContainerToKitchen,
       slideToKitchen,
       slideToPuzzle,
+      updateBladeTentingAt,
       sliceKitchenAlongLine,
       applyTenderizerHit,
       handleKineticSlam,
