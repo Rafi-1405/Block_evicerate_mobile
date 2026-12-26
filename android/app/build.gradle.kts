@@ -11,8 +11,17 @@ android {
         applicationId = "com.rafi.blockeviscerate"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
+    }
+
+    signingConfigs {
+        create("release") {
+            storeFile = file(System.getenv("BEM_KEYSTORE_FILE") ?: "bem-sideload.jks")
+            storePassword = System.getenv("BEM_KEYSTORE_PASS") ?: "blockeviscerate"
+            keyAlias = System.getenv("BEM_KEY_ALIAS") ?: "bem-sideload"
+            keyPassword = System.getenv("BEM_KEY_PASS") ?: "blockeviscerate"
+        }
     }
 
     buildTypes {
@@ -23,8 +32,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Uses debug signing fallback when no release keystore env is provided
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
         debug {
             isMinifyEnabled = false

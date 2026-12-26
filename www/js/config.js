@@ -10,7 +10,7 @@
 
   const CONFIG = {
     APP_NAME: 'Block Eviscerate',
-    APP_VERSION: '1.1.0',
+    APP_VERSION: '1.1.1',
     GITHUB_REPO: 'Rafi-1405/Block_evicerate_mobile',
     SAVE_KEY: 'bem.state.v2',
 

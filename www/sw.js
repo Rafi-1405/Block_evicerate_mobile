@@ -2,7 +2,7 @@
  * Pre-caches all local app files on install and serves strictly from cache
  * during play so turning off internet never affects gameplay.
  */
-const CACHE_NAME = 'bem-offline-v1.1.0';
+const CACHE_NAME = 'bem-offline-v1.1.1';
 const LOCAL_ASSETS = [
   './',
   './index.html',
